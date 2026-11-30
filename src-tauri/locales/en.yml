@@ -144,6 +144,18 @@ redactar:
   firmar: Sign with S/MIME
   firmarPorQue: With your certificate. Without one for this account, the message will not go out.
   firmarSinCertificado: Import this account's certificate in Preferences to be able to sign.
+  firmarPgp: Sign with OpenPGP
+  firmarPgpPorQue: With your key. Without one for this account, the message will not go out.
+  firmarPgpSinClave: Import this account's key in Preferences to be able to sign.
+  cifrarPgp: "Encrypt with OpenPGP"
+  cifrarPgpPorQue: "With each recipient's key. Only you and they will be able to read it."
+  cifrarPgpFalta: "Missing key for: {0}. Without it the message cannot be encrypted."
+  cifrarPgpResolviendo: "Looking up the recipients' keys…"
+  cifrarPgpSinDestinatarios: "Add recipients to be able to encrypt."
+  claveDestinatarios: "Recipient keys"
+  clave_resolving: "Resolving"
+  clave_yes: "Has key"
+  clave_no: "No usable key"
   respuestaACifrado: You are replying to an encrypted message. The reply quotes its text and goes out unencrypted.
 smime:
   # `{0}` is the address of the certificate that signed. Never "valid": what was
@@ -185,6 +197,47 @@ smime:
   errorMalformed: The .p12 could not be read (is it not a PFX, or is the key missing?).
   errorKeyringLocked: The keyring is locked; unlock it and try again.
   errorFailed: The operation with the certificate could not be completed.
+pgp:
+  cifrado: Encrypted
+  cifradoPorQue: The message arrived encrypted with OpenPGP and was opened with your key.
+  noSePudoAbrir: Encrypted, could not be opened
+  noSePudoAbrirPorQue: >-
+    It may be encrypted for another key, or with a method that is not supported yet.
+  firmaTitulo: OpenPGP signature
+  firmaConocida: Signed, known key
+  firmaConocidaPorQue: >-
+    The signature matches the key we already had stored for this sender. It tells
+    you the message was not modified and was signed by the same key as always,
+    not who they really are: nobody checked the fingerprint.
+  firmaDesconocida: Signed, unknown key
+  firmaDesconocidaPorQue: >-
+    The message is signed, but we had no key for this sender yet, so we cannot
+    check who signed it.
+  firmaNoVerificable: Signed, not verifiable
+  firmaNoVerificablePorQue: >-
+    The message is signed, but the signature does not match the key we have for
+    this sender: it may have been altered or signed by another key.
+  huella: Fingerprint
+  # Importing each account's identity (secret key), in Preferences.
+  seccion: OpenPGP
+  seccionPorQue: >-
+    Your secret key, in a .asc, .gpg or .key file. It is stored in the system,
+    encrypted, and is used to sign that account's messages.
+  elegir: Choose key file
+  elegirTitulo: Choose the key
+  filtro: OpenPGP key (.asc, .gpg, .pgp, .key)
+  contrasena: Key passphrase (empty if it has none)
+  importar: Import
+  quitar: Remove
+  ausente: This account does not have a key to sign with yet.
+  errorWrongPassword: The passphrase does not unlock the key.
+  errorTooBig: The file is larger than allowed (1 MiB).
+  errorAddressMismatch: The key does not carry this account's address.
+  errorMalformed: The key could not be read (is it an OpenPGP secret key?).
+  errorKeyringLocked: The keyring is locked; unlock it and try again.
+  errorUnsupportedLegacy: The key format is not supported.
+  errorFailed: The operation with the key could not be completed.
+
 
 deshacer:
   # `{0}` is the seconds left.
@@ -199,6 +252,86 @@ programar:
   elLunes: Monday morning
   aMano: Or pick the date and time
   confirmar: Schedule it
+
+posponer:
+  boton: Snooze
+  titulo: Show it again
+  confirmar: Snooze until then
+  pospuesto: "Snoozed until {0}"
+  deshacer: Undo
+  vista: Snoozed
+  vacia: No snoozed messages
+  vuelve: "Returns {0}"
+  devolver: Return to the inbox
+  deLaCarpeta: "From folder {0}"
+  sinDatos: Message with no details at hand
+
+seguimiento:
+  boton: Remind me if no one replies
+  titulo: When to remind me
+  confirmar: Remind me then
+  activo: "We will remind you on {0} if no one replies"
+  quitar: Remove
+  porQue: If there is no reply by then, the message comes back into view.
+
+reglas:
+  titulo: Mail rules
+  cuenta: Account
+  tus: Your rules
+  vacia: No rules yet
+  sinNombre: (no name)
+  activa: Active
+  subir: Move up
+  bajar: Move down
+  editar: Edit
+  borrar: Delete
+  nueva: New rule
+  cerrar: Close
+  operador:
+    todas: If all match
+    cualquiera: If any match
+  campo:
+    de: From
+    para: To
+    cc: Cc
+    asunto: Subject
+    responder_a: Reply-To
+    list_id: List (List-Id)
+    tamano: Size (bytes)
+    tiene_adjuntos: Has attachments
+  prueba:
+    contiene: contains
+    igual: equals
+    empieza_con: starts with
+    mayor: is greater than
+    menor: is less than
+  accion:
+    marcar_leido: Mark as read
+    destacar: Flag
+    borrar: Move to trash
+    mover_a: Move to folder
+  editor:
+    nueva: New rule
+    editar: Edit rule
+    nombre: Name
+    nombrePista: To recognize it
+    cuandoCoincide: When it matches
+    operador: When to apply
+    campo: Field
+    prueba: Test
+    valor: Value
+    negar: Negate the condition
+    quitarCondicion: Remove this condition
+    agregarCondicion: Add condition
+    queHace: What it does
+    accion: Action
+    carpeta: Target folder
+    quitarAccion: Remove this action
+    agregarAccion: Add action
+    detener: Stop processing further rules
+    detenerPorQue: If this rule matches, the following ones are not evaluated.
+    cancelar: Cancel
+    guardar: Save
 
 salida:
   titulo: Not sent

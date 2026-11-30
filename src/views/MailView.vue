@@ -10,7 +10,10 @@ import ComposeComponent from '@/components/mail/ComposeComponent.vue';
 import MessageComponent from '@/components/mail/MessageComponent.vue';
 import MessageListComponent from '@/components/mail/MessageListComponent.vue';
 import PreferencesComponent from '@/components/mail/PreferencesComponent.vue';
+import RulesComponent from '@/components/mail/RulesComponent.vue';
 import ShortcutsComponent from '@/components/mail/ShortcutsComponent.vue';
+import SnoozedListComponent from '@/components/mail/SnoozedListComponent.vue';
+import SnoozeNotice from '@/components/mail/SnoozeNotice.vue';
 import UndoComponent from '@/components/mail/UndoComponent.vue';
 import { type Borrador, type Resumen, useCorreo } from '@/composables/use-correo';
 import { cargarPreferencias, usePreferencias } from '@/composables/use-preferencias';
@@ -21,6 +24,7 @@ import { nombreDeCasilla } from '@/tools/casillas';
 import { interpolar } from '@/tools/interpolar';
 import { aBorrador, type MailtoRequest } from '@/tools/mailto';
 import { panesOnScreen, visiblePane } from '@/tools/panes';
+import { describePgp } from '@/tools/pgp';
 import { responder as armarRespuesta } from '@/tools/responder';
 import { describeSmime } from '@/tools/smime';
 
@@ -67,6 +71,15 @@ const {
 	deshacerEnvio,
 	olvidarEnvio,
 	descartarSaliente,
+	viendoPospuestos,
+	pospuestos,
+	cargandoPospuestos,
+	pospuestoReciente,
+	verPospuestos,
+	posponer,
+	cancelarPosponer,
+	deshacerPosponer,
+	olvidarPosponer,
 } = useCorreo();
 
 /**
@@ -79,6 +92,14 @@ const {
 const dondeEstoy = computed(() => {
 	// En la combinada no hay una cuenta que nombrar, y la carpeta es la de
 	// entrada de todas: se dice así y no con el nombre de una.
+	if (viendoPospuestos.value) {
+		return {
+			carpeta: t('posponer.vista'),
+			cuenta: combinada.value
+				? ''
+				: (cuentas.value.find((c) => c.account_id === elegida.value)?.display_name ?? ''),
+		};
+	}
 	if (combinada.value) {
 		return { carpeta: t('cuentas.todas'), cuenta: '' };
 	}
@@ -228,7 +249,7 @@ function responderAlAbierto() {
 		{
 			asunto: abierto.value.asunto,
 			// No citar un cuerpo que la vista oculta: sería filtrar en claro lo que la persona nunca vio.
-			texto: vista.bodyHidden ? '' : cuerpo.value.texto,
+			texto: vista.bodyHidden || describePgp(cuerpo.value.pgp).bodyHidden ? '' : cuerpo.value.texto,
 			de: abierto.value.direccion,
 			responder_a: cuerpo.value.responder_a,
 			fecha: abierto.value.fecha,
@@ -295,6 +316,7 @@ async function enviarBorrador(borrador: Borrador, cuando: string) {
 const mostrandoAtajos = ref(false);
 /** Si está a la vista la ventana de preferencias. */
 const mostrandoPreferencias = ref(false);
+const mostrandoReglas = ref(false);
 
 /** Si se pidió cambiar de carpeta. Sólo cambia lo que se ve en angosto. */
 const pidieronCarpetas = ref(false);
@@ -351,7 +373,7 @@ function moverse(cuanto: number) {
 	const siguiente = actual < 0 ? (cuanto > 0 ? 0 : mensajes.value.length - 1) : actual + cuanto;
 	const destino = mensajes.value[siguiente];
 	if (destino) {
-		abrir(destino);
+		void abrir(destino);
 	}
 }
 
@@ -370,6 +392,18 @@ async function elegirCuenta(accountId: string) {
 async function elegirCarpeta(ruta: string) {
 	pidieronCarpetas.value = false;
 	await elegirCasilla(ruta);
+}
+
+async function elegirPospuestos() {
+	pidieronCarpetas.value = false;
+	await verPospuestos();
+}
+
+/** Pospone el mensaje abierto hasta la hora elegida. */
+async function posponerAbierto(cuando: Date) {
+	if (abierto.value) {
+		await posponer(abierto.value, cuando);
+	}
 }
 
 /** Vuelve a la lista, venga de donde venga. */
@@ -433,9 +467,15 @@ function alApretar(evento: KeyboardEvent) {
 		mostrandoPreferencias.value = false;
 		return;
 	}
-	// Con la ventana de redacción abierta el teclado es suyo. Sus propios atajos
-	// —Escape para cerrar, Tab para la trampa de foco— los maneja ella.
-	if (redactando.value) {
+	// Con un diálogo modal abierto el teclado es suyo: redacción, preferencias,
+	// atajos o reglas. Sus propios atajos (Escape, Tab) los maneja cada uno; las
+	// acciones de correo no tienen que correr por detrás del modal.
+	if (
+		redactando.value ||
+		mostrandoReglas.value ||
+		mostrandoPreferencias.value ||
+		mostrandoAtajos.value
+	) {
 		return;
 	}
 
@@ -463,22 +503,22 @@ function alApretar(evento: KeyboardEvent) {
 			responderAlAbierto();
 			break;
 		case 'archive':
-			removeOpen('archive');
+			void removeOpen('archive');
 			break;
 		case 'delete':
-			removeOpen('delete');
+			void removeOpen('delete');
 			break;
 		case 'redactar':
 			escribir();
 			break;
 		case 'actualizar':
-			refresh();
+			void refresh();
 			break;
 		case 'irALaEntrada':
-			elegirCasilla('INBOX');
+			void elegirCasilla('INBOX');
 			break;
 		case 'buscar':
-			goToSearch();
+			void goToSearch();
 			break;
 		case 'ayuda':
 			mostrandoAtajos.value = true;
@@ -643,6 +683,13 @@ onUnmounted(() => {
       <ActionButton
         label=""
         variant="ghost"
+        icon="view-filter-symbolic"
+        :icon-alt="t('reglas.titulo')"
+        :title="t('reglas.titulo')"
+        @click="mostrandoReglas = true" />
+      <ActionButton
+        label=""
+        variant="ghost"
         icon="view-refresh-symbolic"
         :icon-alt="t('lista.actualizar')"
         :title="t('lista.actualizar')"
@@ -686,6 +733,10 @@ onUnmounted(() => {
         :abierto="mostrandoPreferencias"
         :cuentas="cuentas"
         @cerrar="mostrandoPreferencias = false" />
+      <RulesComponent
+        :abierto="mostrandoReglas"
+        :cuentas="cuentas"
+        @cerrar="mostrandoReglas = false" />
 
       <!-- La ventana para arrepentirse. Va sobre todo lo demás porque es lo
            único con tiempo: si no se ve, no sirve. -->
@@ -693,6 +744,11 @@ onUnmounted(() => {
         :hasta="enCamino?.hasta ?? null"
         @deshacer="volverAAbrirLoQueSeMando"
         @vencio="olvidarEnvio" />
+      <SnoozeNotice
+        :volver-a="pospuestoReciente?.volverA ?? null"
+        :se-puede-deshacer="pospuestoReciente?.messageId != null"
+        @deshacer="deshacerPosponer"
+        @vencio="olvidarPosponer" />
       <!-- Lo que falló va a la vista y no a la consola: una casilla vacía y una
            que no se pudo leer se ven idénticas, y la diferencia importa.
 
@@ -762,14 +818,27 @@ onUnmounted(() => {
           :casillas="casillas"
           :casilla="casilla"
           :salientes="salientes"
+          :viendo-pospuestos="viendoPospuestos"
           :sin-leer-en-total="sinLeerEnTotal"
           :sync-statuses="syncStatuses"
           :refresh-failures="refreshFailures"
           @elegir="elegirCuenta"
           @elegir-casilla="elegirCarpeta"
+          @elegir-pospuestos="elegirPospuestos"
           @escribir="escribir"
           @descartar="descartarSaliente" />
+        <!-- «Pospuestos» ocupa el lugar de la lista de mensajes. -->
+        <SnoozedListComponent
+          v-if="viendoPospuestos"
+          :panel="panel"
+          :pospuestos="pospuestos"
+          :cargando="cargandoPospuestos"
+          :combinada="combinada"
+          :cuentas="cuentas"
+          @carpetas="pidieronCarpetas = true"
+          @devolver="(p) => cancelarPosponer(p.account_id, p.message_id)" />
         <MessageListComponent
+          v-else
           ref="lista"
           :panel="panel"
           :carpeta="dondeEstoy.carpeta"
@@ -795,6 +864,7 @@ onUnmounted(() => {
           @responder="responderAlAbierto"
           @archive="removeOpen('archive')"
           @delete="removeOpen('delete')"
+          @posponer="posponerAbierto"
           @volver="volverALaLista" />
       </div>
 

@@ -3921,9 +3921,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-vsk-store"
-version = "0.2.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15c640c1829575c8f6ce60f9705e05493cfb3f11e348f598c048f4b643a221ef"
+checksum = "9f11d1eb7e20821cdfab7c3bddd0df8a6a64d1321b74c3db7bc4d3b426d72772"
 dependencies = [
  "futures-util",
  "serde",
@@ -4145,9 +4145,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "a0c168a474b95bfecfe908a65d4bdffc523144b649a74c09c286afb35d53e0bc"
 dependencies = [
  "bytes",
  "libc",
@@ -4494,7 +4494,7 @@ dependencies = [
 
 [[package]]
 name = "vasak-mail"
-version = "0.28.3"
+version = "0.33.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",

@@ -136,6 +136,22 @@ pub struct SmimeStatus {
     pub encryption: Option<Encryption>,
 }
 
+/// El estado OpenPGP de un mensaje, tal como lo guarda el servicio. `None` en
+/// `Abierto` quiere decir que no venía ni firmado ni cifrado con PGP.
+///
+/// `signature` va como texto (`known`, `unknown`, `unverifiable`): un valor
+/// nuevo del servicio no rompe la apertura, y la ventana lo lee como «no
+/// verificable». `signer` es la huella, sólo con firma conocida.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PgpStatus {
+    #[serde(default)]
+    pub signature: Option<String>,
+    #[serde(default)]
+    pub signer: Option<String>,
+    #[serde(default)]
+    pub encryption: Option<Encryption>,
+}
+
 /// Un mensaje abierto.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Abierto {
@@ -177,6 +193,9 @@ pub struct Abierto {
     /// no descifra ni verifica, y ahí queda `None`.
     #[serde(default)]
     pub smime: Option<SmimeStatus>,
+    /// Lo mismo para OpenPGP.
+    #[serde(default)]
+    pub pgp: Option<PgpStatus>,
 }
 
 /// Cuántos mensajes se piden del almacén por casilla: los mismos que mostraba
@@ -331,6 +350,8 @@ struct StoredMessage {
     truncated: bool,
     #[serde(default)]
     smime: Option<SmimeStatus>,
+    #[serde(default)]
+    pgp: Option<PgpStatus>,
     #[serde(default)]
     attachments: Vec<StoredAttachment>,
 }
@@ -515,6 +536,7 @@ fn opened_from_store(m: StoredMessage) -> Option<Abierto> {
         responder_a,
         nombre,
         smime: m.smime,
+        pgp: m.pgp,
     })
 }
 
@@ -834,10 +856,52 @@ pub struct Borrador {
     /// reescribe idéntica y el campo sólo aparece cuando de verdad se firma.
     #[serde(default, skip_serializing_if = "is_false", rename = "firmar")]
     pub sign: bool,
+    /// El método de firma explícito (`metodo_firma` en el cable). Ausente no se
+    /// serializa: la cola vieja y el envío con S/MIME (`firmar`) quedan idénticos.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "metodo_firma"
+    )]
+    pub sign_method: Option<SignMethod>,
+    /// Cuándo recordar este mensaje si no hay respuesta, en epoch segundos. En el
+    /// cable es `recordar_en`, como lo llama el servicio, y viaja como un campo
+    /// más del `SendMessage` que ya existe. Si no se pide seguimiento **no se
+    /// serializa**: la cola y los borradores viejos se reescriben idénticos.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "recordar_en"
+    )]
+    pub remind_at: Option<i64>,
+    /// El método de cifrado (`metodo_cifrado` en el cable). Ausente no se
+    /// serializa: la cola vieja y los envíos sin cifrar quedan idénticos.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "metodo_cifrado"
+    )]
+    pub encrypt_method: Option<EncryptMethod>,
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// Cómo se firma un mensaje al salir, tal como lo nombra el servicio.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignMethod {
+    None,
+    Smime,
+    Pgp,
+}
+
+/// Cómo se cifra un mensaje al salir, tal como lo nombra el servicio.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EncryptMethod {
+    Pgp,
 }
 
 /// Un mensaje esperando salir.
@@ -896,6 +960,232 @@ pub async fn descartar(id: &str) -> Result<(), String> {
     llamar_sin_respuesta("DiscardOutgoing", &(id,))
         .await
         .map_err(|e| format!("no se pudo descartar: {e}"))
+}
+
+// ── Posponer y seguimiento ─────────────────────────────────────────────────────
+//
+// La lógica vive en el servicio: acá sólo se le pide por el dueño comprobado y se
+// leen sus respuestas. Posponer saca un mensaje de la vista hasta una hora; el
+// seguimiento recuerda un mensaje enviado si no hubo respuesta.
+
+/// Un mensaje pospuesto, tal como lo publica `ListSnoozed`. Campos con el nombre
+/// del cable: si uno se renombrara de un lado y no del otro, la lista aparecería
+/// vacía sin ningún error.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Pospuesto {
+    pub message_id: String,
+    pub casilla_origen: String,
+    /// El UID en su casilla de origen, para poder devolverlo. Puede faltar.
+    #[serde(default)]
+    pub uid: Option<u32>,
+    #[serde(default)]
+    pub uidvalidity: Option<u32>,
+    /// Cuándo vuelve a la vista, en epoch segundos.
+    pub volver_a: i64,
+}
+
+/// Un seguimiento pendiente, tal como lo publica `ListFollowups`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Seguimiento {
+    pub message_id: String,
+    pub destinatarios: Vec<String>,
+    /// Cuándo recordar el mensaje si no hubo respuesta, en epoch segundos.
+    pub recordar_en: i64,
+}
+
+/// Pospone un mensaje hasta `return_at` (epoch segundos). El servicio lo saca de
+/// la vista y lo devuelve a su casilla cuando llega la hora.
+pub async fn snooze_message(
+    account_id: &str,
+    mailbox: &str,
+    uid: u32,
+    return_at: i64,
+) -> Result<String, String> {
+    outcome_of(&llamar("SnoozeMessage", &(account_id, mailbox, uid, return_at)).await?)
+}
+
+/// Los mensajes pospuestos de una cuenta.
+pub async fn list_snoozed(account_id: &str) -> Result<Vec<Pospuesto>, String> {
+    let json = llamar("ListSnoozed", &(account_id,)).await?;
+    serde_json::from_str(&json).map_err(|e| format!("no se pudo leer los pospuestos: {e}"))
+}
+
+/// Cancela un posponer. El servicio contesta `devuelto`, `ya_no_estaba` —ya había
+/// vuelto solo— o `no_estaba`.
+pub async fn cancel_snooze(account_id: &str, message_id: &str) -> Result<String, String> {
+    outcome_of(&llamar("CancelSnooze", &(account_id, message_id)).await?)
+}
+
+/// Los seguimientos pendientes de una cuenta.
+pub async fn list_followups(account_id: &str) -> Result<Vec<Seguimiento>, String> {
+    let json = llamar("ListFollowups", &(account_id,)).await?;
+    serde_json::from_str(&json).map_err(|e| format!("no se pudo leer los seguimientos: {e}"))
+}
+
+/// Cancela un seguimiento. El servicio contesta `cancelado` o `no_estaba`.
+pub async fn cancel_followup(account_id: &str, message_id: &str) -> Result<String, String> {
+    outcome_of(&llamar("CancelFollowup", &(account_id, message_id)).await?)
+}
+
+// ── Reglas de correo ───────────────────────────────────────────────────────────
+//
+// El motor de reglas vive en el servicio: acá sólo se le pide el CRUD por el
+// dueño comprobado y se parsea lo que publica. Los nombres de los campos van con
+// el nombre del cable (renames al español): si uno se renombrara de un lado y no
+// del otro, la regla aparecería con el campo vacío sin ningún error.
+
+/// Con qué criterio una condición compara un campo del mensaje.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub enum Operador {
+    #[serde(rename = "todas")]
+    All,
+    #[serde(rename = "cualquiera")]
+    Any,
+}
+
+/// El campo del mensaje que mira una condición.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub enum Campo {
+    #[serde(rename = "de")]
+    From,
+    #[serde(rename = "para")]
+    To,
+    #[serde(rename = "cc")]
+    Cc,
+    #[serde(rename = "asunto")]
+    Subject,
+    #[serde(rename = "responder_a")]
+    ReplyTo,
+    #[serde(rename = "list_id")]
+    ListId,
+    #[serde(rename = "tamano")]
+    Size,
+    #[serde(rename = "tiene_adjuntos")]
+    HasAttachments,
+}
+
+/// La prueba que aplica una condición sobre el campo.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub enum Prueba {
+    #[serde(rename = "contiene")]
+    Contains,
+    #[serde(rename = "igual")]
+    Equals,
+    #[serde(rename = "empieza_con")]
+    StartsWith,
+    #[serde(rename = "mayor")]
+    GreaterThan,
+    #[serde(rename = "menor")]
+    LessThan,
+}
+
+/// Una condición: `campo` `prueba` `valor`, quizá negada.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Condicion {
+    #[serde(rename = "campo")]
+    pub field: Campo,
+    #[serde(rename = "prueba")]
+    pub test: Prueba,
+    #[serde(rename = "valor")]
+    pub value: String,
+    #[serde(rename = "negar")]
+    pub negate: bool,
+}
+
+/// Cómo se combinan las condiciones de una regla.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Coincidencia {
+    #[serde(rename = "operador")]
+    pub operator: Operador,
+    #[serde(rename = "condiciones")]
+    pub conditions: Vec<Condicion>,
+}
+
+/// Lo que hace una regla cuando coincide.
+///
+/// Externally-tagged a propósito: las variantes unitarias van como cadena
+/// (`"marcar_leido"`) y `mover_a` como objeto (`{"mover_a": "Carpeta"}`), que es
+/// exactamente la forma del cable.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub enum Accion {
+    #[serde(rename = "marcar_leido")]
+    MarkRead,
+    #[serde(rename = "destacar")]
+    Flag,
+    #[serde(rename = "borrar")]
+    Delete,
+    #[serde(rename = "mover_a")]
+    MoveTo(String),
+}
+
+/// Una regla de correo, tal como la publica `ListRules` y como la toman
+/// `CreateRule`/`UpdateRule`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Regla {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "nombre")]
+    pub name: String,
+    #[serde(rename = "activa")]
+    pub active: bool,
+    #[serde(rename = "coincidencia")]
+    pub matching: Coincidencia,
+    #[serde(rename = "acciones")]
+    pub actions: Vec<Accion>,
+    #[serde(rename = "detener")]
+    pub stop: bool,
+}
+
+/// El conjunto entero de reglas de una cuenta, tal como lo publica `ListRules`.
+///
+/// `watermark` la publica el servicio para su sincronización y la ventana no la
+/// edita: se parsea como JSON opaco para no romperse si el servicio le agrega
+/// campos. [`list_rules`] devuelve sólo `rules`, que es lo único que la ventana
+/// muestra; el orden del vector **es** la prioridad.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct ConjuntoReglas {
+    #[serde(rename = "cuenta")]
+    pub account: String,
+    pub version: u32,
+    #[serde(rename = "reglas")]
+    pub rules: Vec<Regla>,
+    #[serde(rename = "marca_de_agua", default)]
+    pub watermark: Option<serde_json::Value>,
+}
+
+/// Las reglas de una cuenta, en orden de prioridad.
+pub async fn list_rules(account_id: &str) -> Result<Vec<Regla>, String> {
+    let json = llamar("ListRules", &(account_id,)).await?;
+    let conjunto: ConjuntoReglas =
+        serde_json::from_str(&json).map_err(|e| format!("no se pudieron leer las reglas: {e}"))?;
+    Ok(conjunto.rules)
+}
+
+/// Crea una regla. `rule_json` es una [`Regla`] serializada (sin `id`, que lo
+/// asigna el servicio). Devuelve el id (UUID) asignado. Puede fallar con el
+/// `AccessDenied` del gate o con `InvalidArgs` —bandeja sin sincronizar, JSON
+/// malo o topes excedidos—, que `llamar` propaga como texto.
+pub async fn create_rule(account_id: &str, rule_json: &str) -> Result<String, String> {
+    llamar("CreateRule", &(account_id, rule_json)).await
+}
+
+/// Reemplaza una regla existente. `rule_json` es una [`Regla`] serializada con su
+/// `id`.
+pub async fn update_rule(account_id: &str, rule_json: &str) -> Result<(), String> {
+    llamar_sin_respuesta("UpdateRule", &(account_id, rule_json)).await
+}
+
+/// Borra una regla por su id.
+pub async fn delete_rule(account_id: &str, rule_id: &str) -> Result<(), String> {
+    llamar_sin_respuesta("DeleteRule", &(account_id, rule_id)).await
+}
+
+/// Reordena las reglas: `ids` en el nuevo orden de prioridad. Se serializa a un
+/// array JSON para el `ids_json` que espera el servicio.
+pub async fn reorder_rules(account_id: &str, ids: Vec<String>) -> Result<(), String> {
+    let ids_json = serde_json::to_string(&ids)
+        .map_err(|e| format!("no se pudo serializar el orden de reglas: {e}"))?;
+    llamar_sin_respuesta("ReorderRules", &(account_id, ids_json)).await
 }
 
 // ── Identidad S/MIME ─────────────────────────────────────────────────────────
@@ -1016,8 +1306,102 @@ pub async fn quitar_identidad_smime(account_id: &str) -> Result<(), String> {
         .map_err(|e| format!("no se pudo quitar la identidad S/MIME: {e}"))
 }
 
+/// El estado de la identidad OpenPGP de una cuenta, tal como lo publica
+/// `GetPgpIdentity`. Sin identidad, `present` es `false`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct EstadoPgp {
+    #[serde(default)]
+    pub present: bool,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub uids: Vec<String>,
+}
+
+/// Importa una identidad OpenPGP en una cuenta: la clave secreta y su
+/// contraseña, cada una en su memfd sellado. Los errores son los mismos
+/// nombres que los de S/MIME: se clasifican con [`smime_error_code`].
+pub async fn importar_identidad_pgp(
+    account_id: &str,
+    key_fd: &OwnedFd,
+    passphrase_fd: &OwnedFd,
+) -> Result<(), StoreError> {
+    use zbus::zvariant::Fd;
+
+    store()
+        .map_err(|_| StoreError::NotRunning)?
+        .call_on::<_, ()>(
+            RUTA,
+            INTERFAZ,
+            "ImportPgpIdentity",
+            &(account_id, Fd::from(key_fd), Fd::from(passphrase_fd)),
+        )
+        .await
+}
+
+/// El estado de la identidad OpenPGP de una cuenta. El error es un código corto
+/// ([`smime_error_code`]), como el de importar, para que la ventana lo traduzca.
+pub async fn estado_identidad_pgp(account_id: &str) -> Result<EstadoPgp, String> {
+    let json: String = store()
+        .map_err(|_| "Failed".to_string())?
+        .call_on(RUTA, INTERFAZ, "GetPgpIdentity", &(account_id,))
+        .await
+        .map_err(|e| smime_error_code(&e).to_string())?;
+    serde_json::from_str(&json).map_err(|_| "Failed".to_string())
+}
+
+/// Si hay clave de cifrado usable para un destinatario: lo que devuelve
+/// `ResolveRecipientKey`. `present` es sólo «hay subclave de cifrado usable».
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ClaveDestinatario {
+    #[serde(default)]
+    pub present: bool,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub expired: bool,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// Resuelve la clave de un destinatario (puede ir a la red por WKD). Mismo
+/// código de error corto que el estado de la identidad.
+pub async fn resolver_clave_destinatario(
+    account_id: &str,
+    address: &str,
+) -> Result<ClaveDestinatario, String> {
+    let json: String = store()
+        .map_err(|_| "Failed".to_string())?
+        .call_on(
+            RUTA,
+            INTERFAZ,
+            "ResolveRecipientKey",
+            &(account_id, address),
+        )
+        .await
+        .map_err(|e| smime_error_code(&e).to_string())?;
+    serde_json::from_str(&json).map_err(|_| "Failed".to_string())
+}
+
+/// Quita la identidad OpenPGP de una cuenta; mismo código de error.
+pub async fn quitar_identidad_pgp(account_id: &str) -> Result<(), String> {
+    store()
+        .map_err(|_| "Failed".to_string())?
+        .call_on::<_, ()>(RUTA, INTERFAZ, "RemovePgpIdentity", &(account_id,))
+        .await
+        .map_err(|e| smime_error_code(&e).to_string())
+}
+
 /// El evento que ve la ventana cuando llega correo.
 pub const EVENTO: &str = "correo-cambio";
+
+/// El evento que ve la ventana cuando cambian las reglas de una cuenta. Sin
+/// detalle, como el de correo: dice «volvé a leer las reglas» y la ventana
+/// relee con [`list_rules`]. Se emite aparte para no obligar a releer el correo
+/// —que es frecuente— cada vez que se toca una regla, ni al revés.
+pub const EVENTO_REGLAS: &str = "reglas-cambio";
 
 /// Escucha al sincronizador y le avisa a la ventana.
 ///
@@ -1104,6 +1488,16 @@ fn owner_rule() -> zbus::Result<zbus::MatchRule<'static>> {
         .build())
 }
 
+/// Qué dice cada señal que llega por el bus. Las de correo quieren lo mismo
+/// —«relé el correo»—; `RulesChanged` pide releer las reglas; el cambio de dueño
+/// obliga a comprobar desde cero.
+#[derive(Clone, Copy)]
+enum Aviso {
+    Correo,
+    Reglas,
+    DuenoCambio,
+}
+
 async fn seguir(app: &tauri::AppHandle) -> Result<(), String> {
     use futures_util::StreamExt;
     use tauri::Emitter;
@@ -1123,8 +1517,19 @@ async fn seguir(app: &tauri::AppHandle) -> Result<(), String> {
         let flujo = zbus::MessageStream::for_match_rule(regla, conexion, None)
             .await
             .map_err(|e| format!("no se pudo escuchar «{señal}»: {e}"))?;
-        flujos.push(flujo.map(|m| m.map(|_| false)).boxed());
+        flujos.push(flujo.map(|m| m.map(|_| Aviso::Correo)).boxed());
     }
+    // Las reglas van en su propio evento: tocar una regla es raro, llega correo
+    // seguido, y no se quiere releer lo uno por lo otro.
+    let reglas = zbus::MessageStream::for_match_rule(
+        live_rule(&owner, "RulesChanged")
+            .map_err(|e| format!("no se pudo armar el filtro de «RulesChanged»: {e}"))?,
+        conexion,
+        None,
+    )
+    .await
+    .map_err(|e| format!("no se pudo escuchar «RulesChanged»: {e}"))?;
+    flujos.push(reglas.map(|m| m.map(|_| Aviso::Reglas)).boxed());
     let dueno = zbus::MessageStream::for_match_rule(
         owner_rule().map_err(|e| format!("no se pudo armar el filtro del dueño: {e}"))?,
         conexion,
@@ -1132,30 +1537,35 @@ async fn seguir(app: &tauri::AppHandle) -> Result<(), String> {
     )
     .await
     .map_err(|e| format!("no se pudo escuchar al dueño del nombre: {e}"))?;
-    flujos.push(dueno.map(|m| m.map(|_| true)).boxed());
+    flujos.push(dueno.map(|m| m.map(|_| Aviso::DuenoCambio)).boxed());
     let mut avisos = futures_util::stream::select_all(flujos);
 
     while let Some(aviso) = avisos.next().await {
-        let Ok(owner_changed) = aviso else {
+        let Ok(aviso) = aviso else {
             continue;
         };
         // Se juntan los que llegan seguidos: la ventana relee una vez. Sin
         // detalle: el evento dice «volvé a leer», y la ventana relee y ve el
         // estado completo.
-        let mut changed = !owner_changed;
-        let mut gone = owner_changed;
+        let mut changed = matches!(aviso, Aviso::Correo);
+        let mut rules_changed = matches!(aviso, Aviso::Reglas);
+        let mut gone = matches!(aviso, Aviso::DuenoCambio);
         if !gone {
             tokio::time::sleep(SETTLE).await;
         }
         while let Some(Some(next)) = futures_util::FutureExt::now_or_never(avisos.next()) {
             match next {
-                Ok(true) => gone = true,
-                Ok(false) => changed = true,
+                Ok(Aviso::Correo) => changed = true,
+                Ok(Aviso::Reglas) => rules_changed = true,
+                Ok(Aviso::DuenoCambio) => gone = true,
                 Err(_) => {}
             }
         }
         if changed {
             let _ = app.emit(EVENTO, ());
+        }
+        if rules_changed {
+            let _ = app.emit(EVENTO_REGLAS, ());
         }
         if gone {
             // Otro tiene el nombre, o se fue: se vuelve a comprobar desde cero.
@@ -1927,6 +2337,118 @@ mod tests {
         assert!(!serde_json::to_string(&apagado).unwrap().contains("firmar"));
     }
 
+    // ── OpenPGP ──────────────────────────────────────────────────────────────
+
+    #[test]
+    fn el_estado_pgp_del_almacen_llega_a_la_ventana() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "pgp": {"signature": "known", "signer": "AAAA BBBB", "encryption": "opened"}
+        })))
+        .unwrap();
+
+        assert_eq!(
+            abierto.pgp,
+            Some(PgpStatus {
+                signature: Some("known".into()),
+                signer: Some("AAAA BBBB".into()),
+                encryption: Some(Encryption::Opened),
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&abierto).unwrap()["pgp"],
+            serde_json::json!({"signature": "known", "signer": "AAAA BBBB", "encryption": "opened"})
+        );
+    }
+
+    #[test]
+    fn un_mensaje_sin_pgp_se_abre_sin_estado() {
+        let sin_clave = opened_from_store(mensaje_del_almacen(serde_json::json!({}))).unwrap();
+        let con_null =
+            opened_from_store(mensaje_del_almacen(serde_json::json!({"pgp": null}))).unwrap();
+
+        assert_eq!(sin_clave.pgp, None);
+        assert_eq!(con_null.pgp, None);
+        assert!(serde_json::to_value(&sin_clave).unwrap()["pgp"].is_null());
+    }
+
+    /// Un valor nuevo de `signature` o de `encryption` no tira la apertura: la
+    /// firma viaja tal cual (la ventana la lee como no verificable) y el cifrado
+    /// se lee como `Other`.
+    #[test]
+    fn un_estado_pgp_que_no_conocemos_no_rompe_la_apertura() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "pgp": {"signature": "futuro", "signer": null, "encryption": "otro-metodo"}
+        })))
+        .unwrap();
+
+        let pgp = abierto.pgp.unwrap();
+        assert_eq!(pgp.signature.as_deref(), Some("futuro"));
+        assert_eq!(pgp.encryption, Some(Encryption::Other));
+        assert_eq!(pgp.signer, None);
+    }
+
+    #[test]
+    fn la_lectura_en_vivo_no_trae_estado_pgp() {
+        let abierto: Abierto =
+            serde_json::from_str(r#"{"texto":"Hola","recortado":false,"adjuntos":[]}"#).unwrap();
+
+        assert_eq!(abierto.pgp, None);
+        assert_eq!(
+            serde_json::from_str::<PgpStatus>("{}").unwrap(),
+            PgpStatus::default()
+        );
+    }
+
+    /// `metodo_firma` sólo viaja cuando se pidió: la cola vieja y el envío con
+    /// S/MIME quedan idénticos.
+    #[test]
+    fn el_borrador_serializa_metodo_firma_solo_si_esta() {
+        let sin = Borrador {
+            para: vec!["juan@otro.com".into()],
+            ..Default::default()
+        };
+        assert!(serde_json::to_value(&sin)
+            .unwrap()
+            .get("metodo_firma")
+            .is_none());
+
+        let con = Borrador {
+            sign_method: Some(SignMethod::Pgp),
+            ..sin
+        };
+        let json = serde_json::to_value(&con).unwrap();
+        assert_eq!(json["metodo_firma"], serde_json::json!("pgp"), "{json}");
+        assert!(json.get("sign_method").is_none(), "{json}");
+    }
+
+    #[test]
+    fn el_borrador_lee_metodo_firma_y_lo_conserva_de_ida_y_vuelta() {
+        let leido: Borrador =
+            serde_json::from_str(r#"{"para":["a@x.com"],"metodo_firma":"pgp"}"#).unwrap();
+        assert_eq!(leido.sign_method, Some(SignMethod::Pgp));
+        assert!(!leido.sign);
+
+        let reescrito = serde_json::to_string(&leido).unwrap();
+        assert!(reescrito.contains(r#""metodo_firma":"pgp""#), "{reescrito}");
+        assert_eq!(serde_json::from_str::<Borrador>(&reescrito).unwrap(), leido);
+
+        let legacy: Borrador = serde_json::from_str(r#"{"para":["a@x.com"]}"#).unwrap();
+        assert_eq!(legacy.sign_method, None);
+    }
+
+    #[test]
+    fn el_estado_pgp_de_la_identidad_se_lee_con_y_sin_clave() {
+        let con: EstadoPgp = serde_json::from_str(
+            r#"{"present":true,"fingerprint":"AAAA","uids":["Ana <ana@x.org>"]}"#,
+        )
+        .unwrap();
+        assert!(con.present);
+        assert_eq!(con.uids, vec!["Ana <ana@x.org>".to_string()]);
+
+        let sin: EstadoPgp = serde_json::from_str(r#"{"present":false}"#).unwrap();
+        assert_eq!(sin, EstadoPgp::default());
+    }
+
     fn stored(uid: u64, mailbox: &str) -> StoredMessage {
         serde_json::from_value(serde_json::json!({
             "uid": uid, "mailbox_name": mailbox, "from_addr": "ana@x.com",
@@ -2252,6 +2774,9 @@ mod tests {
         smime_calls: Arc<std::sync::Mutex<Vec<SmimeCall>>>,
         wrong_password: Arc<std::sync::atomic::AtomicBool>,
         removed: Arc<std::sync::Mutex<Vec<String>>>,
+        pgp_calls: Arc<std::sync::Mutex<Vec<PgpCall>>>,
+        pgp_wrong_password: Arc<std::sync::atomic::AtomicBool>,
+        pgp_removed: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     #[zbus::interface(name = "ar.net.vasak.os.AccountsSync")]
@@ -2298,6 +2823,73 @@ mod tests {
             Ok(())
         }
 
+        async fn get_pgp_identity(&self, account_id: String) -> Result<String, FakeSmimeError> {
+            match account_id.as_str() {
+                "ana" => Ok(
+                    r#"{"present":true,"fingerprint":"AAAA BBBB","uids":["Ana <ana@ejemplo.org>"]}"#
+                        .to_string(),
+                ),
+                "mala" => Err(FakeSmimeError::WrongPassword("detalle largo".into())),
+                "rota" => Ok("esto no es json".to_string()),
+                _ => Ok(r#"{"present":false}"#.to_string()),
+            }
+        }
+
+        async fn resolve_recipient_key(
+            &self,
+            account_id: String,
+            address: String,
+        ) -> Result<String, FakeSmimeError> {
+            match (account_id.as_str(), address.as_str()) {
+                ("ana", "lucia@ejemplo.org") => Ok(
+                    r#"{"present":true,"source":"wkd","fingerprint":"CCCC DDDD","expired":false,"revoked":false}"#
+                        .to_string(),
+                ),
+                ("ana", "vieja@ejemplo.org") => Ok(
+                    r#"{"present":true,"source":"keyring","fingerprint":"EEEE","expired":true,"revoked":true}"#
+                        .to_string(),
+                ),
+                (_, "mala@ejemplo.org") => Err(FakeSmimeError::WrongPassword("detalle largo".into())),
+                (_, "rota@ejemplo.org") => Ok("esto no es json".to_string()),
+                _ => Ok(r#"{"present":false}"#.to_string()),
+            }
+        }
+
+        async fn remove_pgp_identity(&self, account_id: String) -> Result<(), FakeSmimeError> {
+            if account_id == "mala" {
+                return Err(FakeSmimeError::WrongPassword("detalle largo".into()));
+            }
+            self.pgp_removed.lock().unwrap().push(account_id);
+            Ok(())
+        }
+
+        async fn import_pgp_identity(
+            &self,
+            account_id: String,
+            key: zbus::zvariant::OwnedFd,
+            passphrase: zbus::zvariant::OwnedFd,
+        ) -> Result<(), FakeSmimeError> {
+            let mirar = |fd: zbus::zvariant::OwnedFd| {
+                let fd = OwnedFd::from(fd);
+                (
+                    seals_of(&fd).contains(rustix::fs::SealFlags::WRITE),
+                    contents_of(&fd),
+                )
+            };
+            self.pgp_calls.lock().unwrap().push(PgpCall {
+                account_id,
+                key: mirar(key),
+                passphrase: mirar(passphrase),
+            });
+            if self
+                .pgp_wrong_password
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(FakeSmimeError::WrongPassword("no abre".into()));
+            }
+            Ok(())
+        }
+
         async fn list_messages(&self, _account_id: String, _casilla: String) -> String {
             r#"[{"uid":99,"de":"Servidor","direccion":"srv@ejemplo.com","asunto":"Del servidor","fecha":"2026-09-20T10:00:00Z","sin_leer":false,"con_adjuntos":false}]"#.to_string()
         }
@@ -2327,6 +2919,70 @@ mod tests {
                 ("a", "INBOX", 7)
             );
             "\"entero\"".into()
+        }
+
+        // Posponer y seguimiento: contestan lo que el servicio de verdad —el
+        // `MoveOutcome` o el texto del resultado, siempre JSON— para ver que el
+        // cliente los arma y los lee bien.
+        async fn snooze_message(
+            &self,
+            account_id: String,
+            mailbox: String,
+            uid: u32,
+            return_at: i64,
+        ) -> String {
+            assert_eq!(
+                (account_id.as_str(), mailbox.as_str(), uid, return_at),
+                ("a", "INBOX", 7, 1000)
+            );
+            "\"entero\"".into()
+        }
+
+        async fn list_snoozed(&self, account_id: String) -> String {
+            assert_eq!(account_id, "a");
+            r#"[{"message_id":"<m1@x>","casilla_origen":"INBOX","uid":7,"uidvalidity":1,"volver_a":1000}]"#.into()
+        }
+
+        async fn cancel_snooze(&self, account_id: String, message_id: String) -> String {
+            assert_eq!((account_id.as_str(), message_id.as_str()), ("a", "<m1@x>"));
+            "\"devuelto\"".into()
+        }
+
+        async fn list_followups(&self, account_id: String) -> String {
+            assert_eq!(account_id, "a");
+            r#"[{"message_id":"<m2@x>","destinatarios":["ana@ejemplo.com"],"recordar_en":2000}]"#
+                .into()
+        }
+
+        async fn cancel_followup(&self, account_id: String, message_id: String) -> String {
+            assert_eq!((account_id.as_str(), message_id.as_str()), ("a", "<m2@x>"));
+            "\"cancelado\"".into()
+        }
+
+        // Reglas de correo. ListRules devuelve el ConjuntoReglas entero (con
+        // version/marca que la ventana ignora); CreateRule el id crudo (no entre
+        // comillas, como el servicio); el resto no contesta.
+        async fn list_rules(&self, account_id: String) -> String {
+            assert_eq!(account_id, "a");
+            r#"{"cuenta":"a","version":1,"marca_de_agua":{"uidvalidity":1,"uid_desde":100},"reglas":[{"id":"r1","nombre":"Banco","activa":true,"coincidencia":{"operador":"todas","condiciones":[{"campo":"de","prueba":"contiene","valor":"banco","negar":false}]},"acciones":["marcar_leido",{"mover_a":"Bancos"}],"detener":false}]}"#.into()
+        }
+
+        async fn create_rule(&self, account_id: String, _rule_json: String) -> String {
+            assert_eq!(account_id, "a");
+            "regla-nueva".into()
+        }
+
+        async fn update_rule(&self, account_id: String, _rule_json: String) {
+            assert_eq!(account_id, "a");
+        }
+
+        async fn delete_rule(&self, account_id: String, rule_id: String) {
+            assert_eq!((account_id.as_str(), rule_id.as_str()), ("a", "r1"));
+        }
+
+        async fn reorder_rules(&self, account_id: String, ids_json: String) {
+            assert_eq!(account_id, "a");
+            assert_eq!(ids_json, r#"["r2","r1"]"#);
         }
     }
 
@@ -2389,6 +3045,78 @@ mod tests {
             Ok("entero".to_string())
         );
 
+        // Posponer y seguimiento van por el mismo sincronizador en vivo. El
+        // posponer traduce el `MoveOutcome`; las listas se parsean a sus structs;
+        // cancelar devuelve el texto del resultado.
+        assert_eq!(
+            crate::comandos::snooze_message("a".into(), "INBOX".into(), 7, 1000).await,
+            Ok("entero".to_string())
+        );
+        assert_eq!(
+            crate::comandos::list_snoozed("a".into()).await,
+            Ok(vec![Pospuesto {
+                message_id: "<m1@x>".into(),
+                casilla_origen: "INBOX".into(),
+                uid: Some(7),
+                uidvalidity: Some(1),
+                volver_a: 1000,
+            }])
+        );
+        assert_eq!(
+            crate::comandos::cancel_snooze("a".into(), "<m1@x>".into()).await,
+            Ok("devuelto".to_string())
+        );
+        assert_eq!(
+            crate::comandos::list_followups("a".into()).await,
+            Ok(vec![Seguimiento {
+                message_id: "<m2@x>".into(),
+                destinatarios: vec!["ana@ejemplo.com".into()],
+                recordar_en: 2000,
+            }])
+        );
+        assert_eq!(
+            crate::comandos::cancel_followup("a".into(), "<m2@x>".into()).await,
+            Ok("cancelado".to_string())
+        );
+
+        // Reglas: list parsea el ConjuntoReglas y devuelve sólo las reglas en
+        // orden; create devuelve el id crudo; update/delete/reorder no contestan.
+        assert_eq!(
+            crate::comandos::list_rules("a".into()).await,
+            Ok(vec![Regla {
+                id: "r1".into(),
+                name: "Banco".into(),
+                active: true,
+                matching: Coincidencia {
+                    operator: Operador::All,
+                    conditions: vec![Condicion {
+                        field: Campo::From,
+                        test: Prueba::Contains,
+                        value: "banco".into(),
+                        negate: false,
+                    }],
+                },
+                actions: vec![Accion::MarkRead, Accion::MoveTo("Bancos".into())],
+                stop: false,
+            }])
+        );
+        assert_eq!(
+            crate::comandos::create_rule("a".into(), "{}".into()).await,
+            Ok("regla-nueva".to_string())
+        );
+        assert_eq!(
+            crate::comandos::update_rule("a".into(), "{}".into()).await,
+            Ok(())
+        );
+        assert_eq!(
+            crate::comandos::delete_rule("a".into(), "r1".into()).await,
+            Ok(())
+        );
+        assert_eq!(
+            crate::comandos::reorder_rules("a".into(), vec!["r2".into(), "r1".into()]).await,
+            Ok(())
+        );
+
         // Con el «no» al almacén no se va al servidor: se dice «sin permiso».
         *mode.lock().unwrap() = "denied";
         assert_eq!(
@@ -2396,8 +3124,44 @@ mod tests {
             Err(STORE_PERMISSION_DENIED.to_string())
         );
 
-        // Y, por el mismo servidor, importar la identidad S/MIME.
+        // Y, por el mismo servidor, importar la identidad S/MIME y la OpenPGP.
         importar_por_el_bus(&sync).await;
+        pgp_por_el_bus(&sync).await;
+        clave_de_destinatario_por_el_bus().await;
+    }
+
+    /// El JSON de una `Regla` usa los nombres del cable del servicio: acciones
+    /// externally-tagged (`marcar_leido` suelto, `mover_a` como objeto) y los
+    /// renames en español. Si alguno se desalinea, la lista aparecería vacía o
+    /// una acción se perdería sin error.
+    #[test]
+    fn una_regla_va_y_vuelve_con_los_nombres_del_cable() {
+        let regla = Regla {
+            id: "r1".into(),
+            name: "Banco".into(),
+            active: true,
+            matching: Coincidencia {
+                operator: Operador::All,
+                conditions: vec![Condicion {
+                    field: Campo::Subject,
+                    test: Prueba::StartsWith,
+                    value: "Factura".into(),
+                    negate: true,
+                }],
+            },
+            actions: vec![Accion::MarkRead, Accion::MoveTo("Bancos".into())],
+            stop: false,
+        };
+        let json = serde_json::to_string(&regla).unwrap();
+        assert!(
+            json.contains(r#""acciones":["marcar_leido",{"mover_a":"Bancos"}]"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""campo":"asunto","prueba":"empieza_con""#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Regla>(&json).unwrap(), regla);
     }
 
     // ── Identidad S/MIME: el memfd sellado y el código de error ──────────────
@@ -2602,6 +3366,149 @@ mod tests {
         );
         quitar_identidad_smime("ana").await.unwrap();
         assert_eq!(*sync.removed.lock().unwrap(), vec!["ana".to_string()]);
+    }
+
+    /// Lo que recibió el servicio de mentira en `ImportPgpIdentity`.
+    #[derive(Debug, Clone, PartialEq)]
+    struct PgpCall {
+        account_id: String,
+        key: (bool, Vec<u8>),
+        passphrase: (bool, Vec<u8>),
+    }
+
+    /// Lo mismo que [`importar_por_el_bus`] para OpenPGP: `ImportPgpIdentity(s, h, h)`
+    /// llega con la clave y la contraseña (vacía incluida) en fds sellados, el
+    /// error se traduce al código de la ventana, y estado y quitar llevan la cuenta.
+    async fn pgp_por_el_bus(sync: &FakeSync) {
+        let key_bytes = b"-----BEGIN PGP PRIVATE KEY BLOCK-----";
+        let key = sealed_memfd(key_bytes).unwrap();
+        // Una clave sin proteger se importa con contraseña vacía.
+        let vacia = sealed_memfd(b"").unwrap();
+
+        importar_identidad_pgp("ana", &key, &vacia).await.unwrap();
+        assert_eq!(
+            *sync.pgp_calls.lock().unwrap(),
+            vec![PgpCall {
+                account_id: "ana".into(),
+                key: (true, key_bytes.to_vec()),
+                passphrase: (true, Vec::new()),
+            }]
+        );
+
+        sync.pgp_wrong_password
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let error = importar_identidad_pgp("ana", &key, &vacia)
+            .await
+            .unwrap_err();
+        assert_eq!(smime_error_code(&error), "WrongPassword", "{error:?}");
+
+        assert_eq!(
+            estado_identidad_pgp("ana").await.unwrap(),
+            EstadoPgp {
+                present: true,
+                fingerprint: Some("AAAA BBBB".into()),
+                uids: vec!["Ana <ana@ejemplo.org>".into()],
+            }
+        );
+        assert_eq!(
+            estado_identidad_pgp("otra").await.unwrap(),
+            EstadoPgp::default()
+        );
+        // Los errores llegan como código pelado, no como texto descriptivo, y lo
+        // que no se puede leer es «Failed»: la ventana sólo traduce códigos.
+        assert_eq!(
+            estado_identidad_pgp("mala").await.unwrap_err(),
+            "WrongPassword"
+        );
+        assert_eq!(estado_identidad_pgp("rota").await.unwrap_err(), "Failed");
+        assert_eq!(
+            quitar_identidad_pgp("mala").await.unwrap_err(),
+            "WrongPassword"
+        );
+        quitar_identidad_pgp("ana").await.unwrap();
+        assert_eq!(*sync.pgp_removed.lock().unwrap(), vec!["ana".to_string()]);
+    }
+
+    /// `ResolveRecipientKey(s, s)` por el cable: el JSON del servicio llega
+    /// entero, y los errores salen como código pelado o «Failed».
+    async fn clave_de_destinatario_por_el_bus() {
+        assert_eq!(
+            resolver_clave_destinatario("ana", "lucia@ejemplo.org")
+                .await
+                .unwrap(),
+            ClaveDestinatario {
+                present: true,
+                source: "wkd".into(),
+                fingerprint: Some("CCCC DDDD".into()),
+                expired: false,
+                revoked: false,
+            }
+        );
+        let vieja = resolver_clave_destinatario("ana", "vieja@ejemplo.org")
+            .await
+            .unwrap();
+        assert!(vieja.expired && vieja.revoked, "{vieja:?}");
+        assert_eq!(
+            resolver_clave_destinatario("ana", "nadie@ejemplo.org")
+                .await
+                .unwrap(),
+            ClaveDestinatario::default()
+        );
+        assert_eq!(
+            resolver_clave_destinatario("ana", "mala@ejemplo.org")
+                .await
+                .unwrap_err(),
+            "WrongPassword"
+        );
+        assert_eq!(
+            resolver_clave_destinatario("ana", "rota@ejemplo.org")
+                .await
+                .unwrap_err(),
+            "Failed"
+        );
+    }
+
+    #[test]
+    fn el_borrador_serializa_metodo_cifrado_solo_si_esta() {
+        let sin = Borrador {
+            para: vec!["juan@otro.com".into()],
+            ..Default::default()
+        };
+        assert!(serde_json::to_value(&sin)
+            .unwrap()
+            .get("metodo_cifrado")
+            .is_none());
+
+        let con = Borrador {
+            encrypt_method: Some(EncryptMethod::Pgp),
+            ..sin
+        };
+        let json = serde_json::to_value(&con).unwrap();
+        assert_eq!(json["metodo_cifrado"], serde_json::json!("pgp"), "{json}");
+        assert!(json.get("encrypt_method").is_none(), "{json}");
+
+        let reescrito = serde_json::to_string(&con).unwrap();
+        assert_eq!(serde_json::from_str::<Borrador>(&reescrito).unwrap(), con);
+    }
+
+    #[test]
+    fn un_borrador_viejo_sin_metodo_cifrado_se_lee_sin_cifrar() {
+        let viejo: Borrador = serde_json::from_str(r#"{"para":["a@x.com"]}"#).unwrap();
+        assert_eq!(viejo.encrypt_method, None);
+    }
+
+    #[test]
+    fn la_clave_del_destinatario_se_lee_del_json_del_servicio() {
+        let clave: ClaveDestinatario = serde_json::from_str(
+            r#"{"present":true,"source":"wkd","fingerprint":"AAAA","expired":true,"revoked":false}"#,
+        )
+        .unwrap();
+        assert!(clave.present && clave.expired && !clave.revoked);
+        assert_eq!(clave.source, "wkd");
+        assert_eq!(clave.fingerprint.as_deref(), Some("AAAA"));
+        // Sin campos: no hay clave, y nada de lo demás se supone.
+        let sin: ClaveDestinatario = serde_json::from_str(r#"{"present":false}"#).unwrap();
+        assert_eq!(sin, ClaveDestinatario::default());
     }
 
     #[test]

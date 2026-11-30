@@ -5,7 +5,8 @@
 use tauri::Manager;
 
 use crate::correo::{
-    self, Abierto, AdjuntoParaMandar, Borrador, Casilla, Cuenta, EstadoSmime, Resumen, Saliente,
+    self, Abierto, AdjuntoParaMandar, Borrador, Casilla, ClaveDestinatario, Cuenta, EstadoPgp,
+    EstadoSmime, Pospuesto, Regla, Resumen, Saliente, Seguimiento,
 };
 use crate::mailto::{MailtoDraft, PendingMailto};
 use crate::store_access;
@@ -77,6 +78,71 @@ pub async fn move_message(
     destination: String,
 ) -> Result<String, String> {
     correo::move_message(&account_id, &mailbox, uid, &destination).await
+}
+
+/// Pospone un mensaje hasta una hora (epoch segundos).
+#[tauri::command]
+pub async fn snooze_message(
+    account_id: String,
+    mailbox: String,
+    uid: u32,
+    return_at: i64,
+) -> Result<String, String> {
+    correo::snooze_message(&account_id, &mailbox, uid, return_at).await
+}
+
+/// Los mensajes pospuestos de una cuenta.
+#[tauri::command]
+pub async fn list_snoozed(account_id: String) -> Result<Vec<Pospuesto>, String> {
+    correo::list_snoozed(&account_id).await
+}
+
+/// Cancela el posponer de un mensaje.
+#[tauri::command]
+pub async fn cancel_snooze(account_id: String, message_id: String) -> Result<String, String> {
+    correo::cancel_snooze(&account_id, &message_id).await
+}
+
+/// Los seguimientos pendientes de una cuenta.
+#[tauri::command]
+pub async fn list_followups(account_id: String) -> Result<Vec<Seguimiento>, String> {
+    correo::list_followups(&account_id).await
+}
+
+/// Cancela el seguimiento de un mensaje enviado.
+#[tauri::command]
+pub async fn cancel_followup(account_id: String, message_id: String) -> Result<String, String> {
+    correo::cancel_followup(&account_id, &message_id).await
+}
+
+/// Las reglas de correo de una cuenta, en orden de prioridad.
+#[tauri::command]
+pub async fn list_rules(account_id: String) -> Result<Vec<Regla>, String> {
+    correo::list_rules(&account_id).await
+}
+
+/// Crea una regla y devuelve su id. `rule_json` es una `Regla` serializada.
+#[tauri::command]
+pub async fn create_rule(account_id: String, rule_json: String) -> Result<String, String> {
+    correo::create_rule(&account_id, &rule_json).await
+}
+
+/// Reemplaza una regla existente.
+#[tauri::command]
+pub async fn update_rule(account_id: String, rule_json: String) -> Result<(), String> {
+    correo::update_rule(&account_id, &rule_json).await
+}
+
+/// Borra una regla por su id.
+#[tauri::command]
+pub async fn delete_rule(account_id: String, rule_id: String) -> Result<(), String> {
+    correo::delete_rule(&account_id, &rule_id).await
+}
+
+/// Reordena las reglas: `ids` en el nuevo orden de prioridad.
+#[tauri::command]
+pub async fn reorder_rules(account_id: String, ids: Vec<String>) -> Result<(), String> {
+    correo::reorder_rules(&account_id, ids).await
 }
 
 /// Manda un mensaje a la papelera del servidor.
@@ -161,6 +227,36 @@ pub fn take_pending_mailto(app: tauri::AppHandle) -> Option<MailtoDraft> {
     guardado.take()
 }
 
+/// Lee el archivo que eligió la persona y lo sella, junto con la contraseña, en
+/// dos memfd. Es I/O bloqueante: va fuera del hilo async. Antes de leerlo entero
+/// se comprueba que sea un archivo y que no pese de más —si no, un fifo o un
+/// archivo enorme mal elegido trabaría la ventana antes de que el servicio
+/// aplique su tope—.
+async fn sellar_archivo_y_contrasena(
+    ruta: String,
+    contrasena: String,
+    maximo: u64,
+) -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd), String> {
+    tokio::task::spawn_blocking(move || {
+        let datos =
+            std::fs::metadata(&ruta).map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
+        if !datos.is_file() {
+            return Err("Malformed".to_string());
+        }
+        if datos.len() > maximo {
+            return Err("TooBig".to_string());
+        }
+        let archivo =
+            std::fs::read(&ruta).map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
+        Ok((
+            correo::sealed_memfd(&archivo)?,
+            correo::sealed_memfd(contrasena.as_bytes())?,
+        ))
+    })
+    .await
+    .map_err(|_| "Failed".to_string())?
+}
+
 /// Importa una identidad S/MIME en una cuenta, desde un `.p12` que eligió la
 /// persona y la contraseña que lo abre.
 ///
@@ -178,32 +274,9 @@ pub async fn importar_identidad_smime(
     ruta: String,
     contrasena: String,
 ) -> Result<(), String> {
-    // Leer el archivo y sellar los dos secretos es I/O bloqueante: fuera del
-    // hilo async. Antes de leerlo entero a memoria se comprueba que sea un
-    // archivo y que no pese de más —si no, un fifo o un archivo enorme mal
-    // elegido trabaría la ventana antes de que el servicio aplique su tope—.
     // Mismo máximo que el servidor (`MAX_SMIME_PKCS12_BYTES`): un `.p12` son KB.
-    let (p12_fd, password_fd) = tokio::task::spawn_blocking(
-        move || -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd), String> {
-            const MAXIMO: u64 = 8 * 1024 * 1024;
-            let datos = std::fs::metadata(&ruta)
-                .map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
-            if !datos.is_file() {
-                return Err("Malformed".into());
-            }
-            if datos.len() > MAXIMO {
-                return Err("TooBig".into());
-            }
-            let p12 =
-                std::fs::read(&ruta).map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
-            Ok((
-                correo::sealed_memfd(&p12)?,
-                correo::sealed_memfd(contrasena.as_bytes())?,
-            ))
-        },
-    )
-    .await
-    .map_err(|_| "Failed".to_string())??;
+    let (p12_fd, password_fd) =
+        sellar_archivo_y_contrasena(ruta, contrasena, 8 * 1024 * 1024).await?;
     correo::importar_identidad_smime(&account_id, &p12_fd, &password_fd)
         .await
         .map_err(|e| correo::smime_error_code(&e).into())
@@ -220,6 +293,46 @@ pub async fn estado_identidad_smime(account_id: String) -> Result<EstadoSmime, S
 #[tauri::command]
 pub async fn quitar_identidad_smime(account_id: String) -> Result<(), String> {
     correo::quitar_identidad_smime(&account_id).await
+}
+
+/// Importa una identidad OpenPGP en una cuenta, desde el archivo de clave
+/// secreta que eligió la persona y su contraseña (puede ser vacía si la clave
+/// no está protegida). Mismo camino que S/MIME: archivo y contraseña van del
+/// disco a memfd sellados, sin pasar por la ventana ni registrarse.
+#[tauri::command]
+pub async fn importar_identidad_pgp(
+    account_id: String,
+    ruta: String,
+    contrasena: String,
+) -> Result<(), String> {
+    // Mismo máximo que el servidor (`MAX_PGP_KEY_BYTES`).
+    let (key_fd, passphrase_fd) =
+        sellar_archivo_y_contrasena(ruta, contrasena, 1024 * 1024).await?;
+    correo::importar_identidad_pgp(&account_id, &key_fd, &passphrase_fd)
+        .await
+        .map_err(|e| correo::smime_error_code(&e).into())
+}
+
+/// El estado de la identidad OpenPGP de una cuenta.
+#[tauri::command]
+pub async fn estado_identidad_pgp(account_id: String) -> Result<EstadoPgp, String> {
+    correo::estado_identidad_pgp(&account_id).await
+}
+
+/// La clave de cifrado de un destinatario. No muta nada; el servicio decide si
+/// sale a la red (WKD).
+#[tauri::command]
+pub async fn resolver_clave_destinatario(
+    account_id: String,
+    address: String,
+) -> Result<ClaveDestinatario, String> {
+    correo::resolver_clave_destinatario(&account_id, &address).await
+}
+
+/// Quita la identidad OpenPGP de una cuenta.
+#[tauri::command]
+pub async fn quitar_identidad_pgp(account_id: String) -> Result<(), String> {
+    correo::quitar_identidad_pgp(&account_id).await
 }
 
 /// Vuelve a pedir el permiso para leer el correo del almacén.
