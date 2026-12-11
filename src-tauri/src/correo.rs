@@ -152,6 +152,38 @@ pub struct PgpStatus {
     pub encryption: Option<Encryption>,
 }
 
+/// El resultado de un método de autenticación del remitente (RFC 8601), como lo
+/// informó el servidor de la persona. Va como texto, igual que la firma PGP: un
+/// valor que el servicio agregue mañana cae en `Other` y la ventana lo lee como
+/// «no concluyente», sin romper la apertura del mensaje.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthResult {
+    Pass,
+    Fail,
+    Softfail,
+    Neutral,
+    None,
+    Temperror,
+    Permerror,
+    #[serde(other)]
+    Other,
+}
+
+/// La autenticación del remitente (SPF/DKIM/DMARC) que estampó el servidor de la
+/// persona en `Authentication-Results`. `None` en `Abierto` quiere decir que no
+/// había cabecera de confianza; un campo en `None` quiere decir que ese método no
+/// estaba. Sólo lo trae el almacén: la lectura en vivo no lo tiene.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AuthResults {
+    #[serde(default)]
+    pub spf: Option<AuthResult>,
+    #[serde(default)]
+    pub dkim: Option<AuthResult>,
+    #[serde(default)]
+    pub dmarc: Option<AuthResult>,
+}
+
 /// Un mensaje abierto.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Abierto {
@@ -196,6 +228,10 @@ pub struct Abierto {
     /// Lo mismo para OpenPGP.
     #[serde(default)]
     pub pgp: Option<PgpStatus>,
+    /// La autenticación del remitente (SPF/DKIM/DMARC) informada por el servidor.
+    /// Sólo del almacén, como la firma.
+    #[serde(default)]
+    pub authentication: Option<AuthResults>,
 }
 
 /// Cuántos mensajes se piden del almacén por casilla: los mismos que mostraba
@@ -352,6 +388,8 @@ struct StoredMessage {
     smime: Option<SmimeStatus>,
     #[serde(default)]
     pgp: Option<PgpStatus>,
+    #[serde(default)]
+    authentication: Option<AuthResults>,
     #[serde(default)]
     attachments: Vec<StoredAttachment>,
 }
@@ -537,6 +575,7 @@ fn opened_from_store(m: StoredMessage) -> Option<Abierto> {
         nombre,
         smime: m.smime,
         pgp: m.pgp,
+        authentication: m.authentication,
     })
 }
 

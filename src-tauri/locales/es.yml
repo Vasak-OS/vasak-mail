@@ -174,6 +174,30 @@ redactar:
   clave_yes: "Con clave"
   clave_no: "Sin clave usable"
   respuestaACifrado: Estás respondiendo a un mensaje cifrado. La respuesta cita su texto y sale sin cifrar.
+autenticacion:
+  titulo: "Autenticación del remitente"
+  autenticado: "Remitente autenticado"
+  autenticadoPorQue: >-
+    Tu servidor comprobó que el correo viene del dominio que dice (SPF, DKIM o
+    DMARC). No prueba quién es la persona, pero sí que el dominio no está
+    falsificado.
+  # El aviso de remitente falsificado, al lado del remitente.
+  falsificado: >-
+    Posible remitente falsificado: tu servidor no pudo verificar que este correo
+    venga del dominio que dice. Desconfiá de lo que pide y de sus enlaces.
+  resultadoPasa: "Pasó"
+  resultadoFalla: "Falló"
+  resultadoDebil: "Débil"
+  resultadoNeutral: "Neutral"
+  resultadoSin: "Sin dato"
+  resultadoError: "Error al evaluar"
+
+enlaces:
+  aviso: >-
+    Algunos enlaces apuntan a un sitio distinto del que muestran, o usan
+    caracteres que imitan a otro. Mirá bien a dónde llevan antes de confiar.
+  sinTexto: "(enlace sin texto)"
+
 smime:
   # `{0}` es la dirección del certificado que firmó. Nunca «válida»: lo que se
   # comprobó es la firma, no que una autoridad respalde el certificado.

@@ -157,6 +157,30 @@ redactar:
   clave_yes: "Has key"
   clave_no: "No usable key"
   respuestaACifrado: You are replying to an encrypted message. The reply quotes its text and goes out unencrypted.
+autenticacion:
+  titulo: "Sender authentication"
+  autenticado: "Sender authenticated"
+  autenticadoPorQue: >-
+    Your server checked that the message comes from the domain it claims (SPF,
+    DKIM or DMARC). It does not prove who the person is, but it does prove the
+    domain is not spoofed.
+  # The spoofed-sender warning, next to the sender.
+  falsificado: >-
+    Possible spoofed sender: your server could not verify that this message comes
+    from the domain it claims. Be wary of what it asks for and its links.
+  resultadoPasa: "Passed"
+  resultadoFalla: "Failed"
+  resultadoDebil: "Weak"
+  resultadoNeutral: "Neutral"
+  resultadoSin: "No data"
+  resultadoError: "Evaluation error"
+
+enlaces:
+  aviso: >-
+    Some links point to a different site than they show, or use characters that
+    mimic another. Check where they lead before trusting them.
+  sinTexto: "(link with no text)"
+
 smime:
   # `{0}` is the address of the certificate that signed. Never "valid": what was
   # checked is the signature, not that an authority vouches for the certificate.
