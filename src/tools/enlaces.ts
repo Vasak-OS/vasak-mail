@@ -183,24 +183,32 @@ const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
  * El texto visible del interior de un `<a>`: sin etiquetas y **sin ningún `<` ni
  * `>`**.
  *
- * No es una sanitización de las que se reconstruyen quitando una subcadena —ésas
- * se evaden (`<scr<script>ipt>` vuelve a formar `<script>`, o una etiqueta a
- * medias sin `>` sobrevive)—. Acá:
+ * No se quitan las etiquetas con una expresión que las reemplaza. Esa clase de
+ * limpieza —quitar la subcadena `<…>`— es evadible (`<scr<script>ipt>` reensambla
+ * `<script>`, una etiqueta sin cerrar sobrevive) y el análisis estático la marca.
+ * Acá:
  *
- * 1. Se quitan las etiquetas, **completas o a medias**: `<[^>]*>?` con el `>`
- *    opcional, así un `<script` sin cerrar al final también se va con su nombre.
- * 2. Se decodifican las entidades (un `&lt;` que el remitente puso para mostrar
- *    un `<` literal se vuelve `<`).
- * 3. Se **borran** todos los `<` y `>` que hayan quedado. Es borrado de
- *    caracteres, no de una subcadena: sin un `<`, no hay forma de que el
- *    resultado contenga `<script` ni a medias.
+ * 1. Se parte el texto en cada `<`. De cada trozo salvo el primero se descarta lo
+ *    que va hasta el `>` que cierra la etiqueta; lo que sigue es texto. Un `<` sin
+ *    su `>` era una etiqueta a medias al final y se descarta entero. Por
+ *    construcción no sobrevive ningún `<`.
+ * 2. Se decodifican las entidades (un `&lt;` que el remitente puso para mostrar un
+ *    `<` literal se vuelve `<`).
+ * 3. Se **borran** los `<` y `>` sueltos que hayan quedado (p. ej. uno que salga
+ *    de una entidad). Es borrado de un carácter, no de una subcadena: sin un `<`,
+ *    el resultado no puede contener `<script` ni a medias.
  *
  * El texto es para detectar el host que nombra y para mostrarse (Vue escapa la
  * interpolación igual): no se inserta como HTML en ningún lado.
  */
 function textoVisible(interior: string): string {
-	const sinEtiquetas = desescapar(interior.replace(/<[^>]*>?/g, ''));
-	return sinEtiquetas.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+	const trozos = interior.split('<');
+	let texto = trozos[0];
+	for (let i = 1; i < trozos.length; i++) {
+		const cierre = trozos[i].indexOf('>');
+		if (cierre >= 0) texto += trozos[i].slice(cierre + 1);
+	}
+	return desescapar(texto).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /**
