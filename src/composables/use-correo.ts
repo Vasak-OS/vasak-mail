@@ -7,6 +7,7 @@ import {
 } from '@vasakgroup/plugin-vsk-store';
 import { computed, ref } from 'vue';
 import { usePreferencias } from '@/composables/use-preferencias';
+import type { AuthResults } from '@/tools/autenticacion';
 import { claveDe, combinados, esElMismo, TODAS } from '@/tools/bandeja';
 import { alcance, filtrados } from '@/tools/busqueda';
 import { noAntesDe, quedan } from '@/tools/deshacer';
@@ -124,6 +125,12 @@ export interface Abierto {
 	smime?: SmimeStatus | null;
 	/** Lo mismo para OpenPGP. Ver `tools/pgp.ts`. */
 	pgp?: PgpStatus | null;
+	/**
+	 * La autenticación del remitente (SPF/DKIM/DMARC) que informó el servidor.
+	 * `null`/ausente si no había cabecera de confianza. Sólo del almacén. Ver
+	 * `tools/autenticacion.ts`.
+	 */
+	authentication?: AuthResults | null;
 }
 
 /** Un archivo para pegar a un mensaje, ya leído. */

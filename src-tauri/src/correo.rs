@@ -152,6 +152,38 @@ pub struct PgpStatus {
     pub encryption: Option<Encryption>,
 }
 
+/// El resultado de un método de autenticación del remitente (RFC 8601), como lo
+/// informó el servidor de la persona. Va como texto, igual que la firma PGP: un
+/// valor que el servicio agregue mañana cae en `Other` y la ventana lo lee como
+/// «no concluyente», sin romper la apertura del mensaje.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthResult {
+    Pass,
+    Fail,
+    Softfail,
+    Neutral,
+    None,
+    Temperror,
+    Permerror,
+    #[serde(other)]
+    Other,
+}
+
+/// La autenticación del remitente (SPF/DKIM/DMARC) que estampó el servidor de la
+/// persona en `Authentication-Results`. `None` en `Abierto` quiere decir que no
+/// había cabecera de confianza; un campo en `None` quiere decir que ese método no
+/// estaba. Sólo lo trae el almacén: la lectura en vivo no lo tiene.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AuthResults {
+    #[serde(default)]
+    pub spf: Option<AuthResult>,
+    #[serde(default)]
+    pub dkim: Option<AuthResult>,
+    #[serde(default)]
+    pub dmarc: Option<AuthResult>,
+}
+
 /// Un mensaje abierto.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Abierto {
@@ -196,6 +228,10 @@ pub struct Abierto {
     /// Lo mismo para OpenPGP.
     #[serde(default)]
     pub pgp: Option<PgpStatus>,
+    /// La autenticación del remitente (SPF/DKIM/DMARC) informada por el servidor.
+    /// Sólo del almacén, como la firma.
+    #[serde(default)]
+    pub authentication: Option<AuthResults>,
 }
 
 /// Cuántos mensajes se piden del almacén por casilla: los mismos que mostraba
@@ -352,6 +388,8 @@ struct StoredMessage {
     smime: Option<SmimeStatus>,
     #[serde(default)]
     pgp: Option<PgpStatus>,
+    #[serde(default)]
+    authentication: Option<AuthResults>,
     #[serde(default)]
     attachments: Vec<StoredAttachment>,
 }
@@ -537,6 +575,7 @@ fn opened_from_store(m: StoredMessage) -> Option<Abierto> {
         nombre,
         smime: m.smime,
         pgp: m.pgp,
+        authentication: m.authentication,
     })
 }
 
@@ -2272,6 +2311,72 @@ mod tests {
         let abierto: Abierto = serde_json::from_str(respuesta).unwrap();
 
         assert_eq!(abierto.smime, None);
+    }
+
+    // ── Autenticación del remitente (SPF/DKIM/DMARC) ─────────────────────────
+
+    /// Lo que el servidor de la persona informó llega a la ventana tal cual, en
+    /// minúsculas, para que `describeAutenticacion` lo traduzca.
+    #[test]
+    fn la_autenticacion_del_almacen_llega_a_la_ventana() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": {"spf": "pass", "dkim": "pass", "dmarc": "pass"}
+        })))
+        .unwrap();
+
+        assert_eq!(
+            abierto.authentication,
+            Some(AuthResults {
+                spf: Some(AuthResult::Pass),
+                dkim: Some(AuthResult::Pass),
+                dmarc: Some(AuthResult::Pass),
+            })
+        );
+        let a_la_ventana = serde_json::to_value(&abierto).unwrap();
+        assert_eq!(
+            a_la_ventana["authentication"],
+            serde_json::json!({"spf": "pass", "dkim": "pass", "dmarc": "pass"}),
+            "{a_la_ventana}"
+        );
+    }
+
+    /// Sin cabecera de confianza, `authentication` queda en `None` y a la
+    /// ventana le llega `null`: no hay distintivo ni aviso.
+    #[test]
+    fn un_mensaje_sin_autenticacion_se_abre_sin_ella() {
+        let sin_clave = opened_from_store(mensaje_del_almacen(serde_json::json!({}))).unwrap();
+        let con_null = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": null
+        })))
+        .unwrap();
+
+        assert_eq!(sin_clave.authentication, None);
+        assert_eq!(con_null.authentication, None);
+        assert!(serde_json::to_value(&sin_clave).unwrap()["authentication"].is_null());
+    }
+
+    /// Un método que falta queda en `None`, y un resultado que el servicio
+    /// agregue mañana cae en `Other` en vez de tirar la apertura del mensaje.
+    #[test]
+    fn un_resultado_de_autenticacion_desconocido_se_lee_como_other() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": {"spf": "fail", "dmarc": "resultado-futuro"}
+        })))
+        .unwrap();
+
+        let auth = abierto.authentication.unwrap();
+        assert_eq!(auth.spf, Some(AuthResult::Fail));
+        assert_eq!(auth.dkim, None);
+        assert_eq!(auth.dmarc, Some(AuthResult::Other));
+    }
+
+    /// La lectura en vivo no trae autenticación: el mensaje queda sin ella.
+    #[test]
+    fn la_lectura_en_vivo_no_trae_autenticacion() {
+        let respuesta = r#"{"texto":"Hola","recortado":false,"adjuntos":[]}"#;
+        let abierto: Abierto = serde_json::from_str(respuesta).unwrap();
+
+        assert_eq!(abierto.authentication, None);
     }
 
     /// Pedir firmar viaja como `firmar: true`, el nombre que espera el servicio,

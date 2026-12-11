@@ -17,7 +17,9 @@ import PgpBadges from '@/components/mail/PgpBadges.vue';
 import SmimeBadges from '@/components/mail/SmimeBadges.vue';
 import type { Abierto, Adjunto, Resumen } from '@/composables/use-correo';
 import { usePreferencias } from '@/composables/use-preferencias';
+import { describeAutenticacion } from '@/tools/autenticacion';
 import { claveDe } from '@/tools/bandeja';
+import { enlacesEngañosos } from '@/tools/enlaces';
 import { coloresDelTema, conLasImagenes, documentoDe } from '@/tools/formato';
 import { interpolar } from '@/tools/interpolar';
 import { type Pane, paneVisibility } from '@/tools/panes';
@@ -81,8 +83,25 @@ const pgp = computed(() => describePgp(props.cuerpo?.pgp));
 const bodyHidden = computed(() => smime.value.bodyHidden || pgp.value.bodyHidden);
 const attachments = computed(() => visibleAttachments(props.cuerpo?.adjuntos ?? []));
 
+/**
+ * Lo que hay que decir de la autenticación del remitente (SPF/DKIM/DMARC) que
+ * informó el servidor. `authenticated` lo dice un distintivo; `suspicious` —un
+ * remitente falsificado— lo dice un aviso al lado del remitente. Ver
+ * `tools/autenticacion.ts`.
+ */
+const autenticacion = computed(() => describeAutenticacion(props.cuerpo?.authentication));
+
 /** El formato del mensaje abierto, si trajo alguno. */
 const formato = computed(() => props.cuerpo?.con_formato ?? null);
+
+/**
+ * Los enlaces del cuerpo con formato cuyo destino no es el que aparentan. Sólo
+ * cuando se mira la vista con formato: el texto pelado no interpreta enlaces.
+ * Ver `tools/enlaces.ts`.
+ */
+const enlaces = computed(() =>
+	conFormato.value && formato.value ? enlacesEngañosos(formato.value.html) : []
+);
 
 /**
  * Las imágenes que se trajeron, por dirección.
@@ -340,6 +359,19 @@ const cuando = computed(() => {
           <SmimeBadges v-if="cuerpo" :view="smime" />
           <PgpBadges v-if="cuerpo" :view="pgp" />
 
+          <!-- El remitente falsificado. No es un distintivo: es un aviso, y va
+               acá, pegado al remitente que pone en duda. DMARC comprueba que el
+               dominio del `From` esté alineado; que falle es la señal de que
+               alguien se está haciendo pasar por ese dominio. Ver
+               `tools/autenticacion.ts`. -->
+          <AlertMessage
+            v-if="cuerpo && autenticacion.verdict === 'suspicious'"
+            tone="warning"
+            icon="dialog-warning-symbolic"
+            class="mt-1">
+            {{ t('autenticacion.falsificado') }}
+          </AlertMessage>
+
           <div class="flex flex-wrap gap-2 pt-1">
             <!-- Responder sólo cuando el mensaje ya está traído: la respuesta
                  necesita el identificador del original y la cita del texto, y las
@@ -480,6 +512,23 @@ const cuando = computed(() => {
               icon="dialog-warning-symbolic"
               class="mx-4 mt-3">
               {{ interpolar(t('mensaje.imagenesQueFallaron'), falloAlTraer) }}
+            </AlertMessage>
+            <!-- Enlaces que muestran un sitio y apuntan a otro, o que usan
+                 caracteres que imitan a otro. El cuerpo se dibuja sellado y los
+                 enlaces no navegan, pero el aviso vale para quien copie el
+                 enlace o confíe en lo que el texto dice. Ver `tools/enlaces.ts`. -->
+            <AlertMessage
+              v-if="enlaces.length > 0"
+              tone="warning"
+              icon="dialog-warning-symbolic"
+              class="mx-4 mt-3">
+              <p>{{ t('enlaces.aviso') }}</p>
+              <ul class="mt-1 flex flex-col gap-1">
+                <li v-for="(e, i) in enlaces" :key="i" class="break-all text-body-xs">
+                  <span>{{ e.texto || t('enlaces.sinTexto') }}</span>
+                  <span class="text-tx-muted"> → {{ e.host }}</span>
+                </li>
+              </ul>
             </AlertMessage>
             <iframe
               :srcdoc="documento"
