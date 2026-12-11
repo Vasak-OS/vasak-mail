@@ -164,6 +164,30 @@ const ANCLA = /<a\b([^>]*?)>([\s\S]*?)<\/a>/gi;
 const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 
 /**
+ * El texto visible del interior de un `<a>`: sin etiquetas y **sin ningún `<` ni
+ * `>`**.
+ *
+ * No es una sanitización de las que se reconstruyen quitando una subcadena —ésas
+ * se evaden (`<scr<script>ipt>` vuelve a formar `<script>`, o una etiqueta a
+ * medias sin `>` sobrevive)—. Acá:
+ *
+ * 1. Se quitan las etiquetas, **completas o a medias**: `<[^>]*>?` con el `>`
+ *    opcional, así un `<script` sin cerrar al final también se va con su nombre.
+ * 2. Se decodifican las entidades (un `&lt;` que el remitente puso para mostrar
+ *    un `<` literal se vuelve `<`).
+ * 3. Se **borran** todos los `<` y `>` que hayan quedado. Es borrado de
+ *    caracteres, no de una subcadena: sin un `<`, no hay forma de que el
+ *    resultado contenga `<script` ni a medias.
+ *
+ * El texto es para detectar el host que nombra y para mostrarse (Vue escapa la
+ * interpolación igual): no se inserta como HTML en ningún lado.
+ */
+function textoVisible(interior: string): string {
+	const sinEtiquetas = desescapar(interior.replace(/<[^>]*>?/g, ''));
+	return sinEtiquetas.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Los enlaces engañosos del HTML saneado de un mensaje. Vacío si no hay ninguno.
  */
 export function enlacesEngañosos(html: string): EnlaceSospechoso[] {
@@ -182,9 +206,7 @@ export function enlacesEngañosos(html: string): EnlaceSospechoso[] {
 		const host = hostDeHref(href);
 		if (!host) continue;
 
-		const texto = desescapar(interior.replace(/<[^>]*>/g, ''))
-			.replace(/\s+/g, ' ')
-			.trim();
+		const texto = textoVisible(interior);
 
 		let motivo: EnlaceSospechoso['motivo'] | null = null;
 

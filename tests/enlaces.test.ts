@@ -110,3 +110,21 @@ describe('enlacesEngañosos: dedup, tope y recorte', () => {
 		expect(uno?.texto.endsWith('…')).toBe(true);
 	});
 });
+
+describe('enlacesEngañosos: limpieza del texto visible', () => {
+	test('el texto nunca conserva «<» ni «>» aunque lleve etiquetas anidadas o a medias', () => {
+		const payload = 'banco.com/<scr<script>ipt><script';
+		const resultado = enlacesEngañosos(a('https://evil.com', payload));
+
+		// El enlace se sigue detectando.
+		expect(resultado).toHaveLength(1);
+		expect(resultado[0]?.motivo).toBe('mismatch');
+		expect(resultado[0]?.host).toBe('evil.com');
+
+		// Y el texto no puede arrastrar ningún fragmento de etiqueta.
+		const texto = resultado[0]?.texto ?? '';
+		expect(texto).not.toContain('<');
+		expect(texto).not.toContain('>');
+		expect(texto).not.toContain('<script');
+	});
+});
