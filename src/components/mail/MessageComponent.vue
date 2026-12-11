@@ -12,7 +12,6 @@ import {
 	RevealTransition,
 } from '@vasakgroup/vue-libvasak';
 import { computed, nextTick, ref, watch } from 'vue';
-import AuthBadges from '@/components/mail/AuthBadges.vue';
 import MomentPicker from '@/components/mail/MomentPicker.vue';
 import PgpBadges from '@/components/mail/PgpBadges.vue';
 import SmimeBadges from '@/components/mail/SmimeBadges.vue';
@@ -359,7 +358,6 @@ const cuando = computed(() => {
                no verifica ni descifra nada. -->
           <SmimeBadges v-if="cuerpo" :view="smime" />
           <PgpBadges v-if="cuerpo" :view="pgp" />
-          <AuthBadges v-if="cuerpo" :view="autenticacion" />
 
           <!-- El remitente falsificado. No es un distintivo: es un aviso, y va
                acá, pegado al remitente que pone en duda. DMARC comprueba que el

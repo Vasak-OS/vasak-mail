@@ -175,22 +175,13 @@ redactar:
   clave_no: "Sin clave usable"
   respuestaACifrado: Estás respondiendo a un mensaje cifrado. La respuesta cita su texto y sale sin cifrar.
 autenticacion:
-  titulo: "Autenticación del remitente"
-  autenticado: "Remitente autenticado"
-  autenticadoPorQue: >-
-    Tu servidor comprobó que el correo viene del dominio que dice (SPF, DKIM o
-    DMARC). No prueba quién es la persona, pero sí que el dominio no está
-    falsificado.
-  # El aviso de remitente falsificado, al lado del remitente.
+  # El aviso de remitente falsificado, al lado del remitente. No hay distintivo
+  # positivo: un `pass` no se afirma sin validar el `authserv-id` (seguimiento),
+  # porque sobre una cabecera que el remitente pudo poner sería una mentira
+  # (decisión #2). Sólo se avisa ante la falla, que no es falsificable.
   falsificado: >-
     Posible remitente falsificado: tu servidor no pudo verificar que este correo
     venga del dominio que dice. Desconfiá de lo que pide y de sus enlaces.
-  resultadoPasa: "Pasó"
-  resultadoFalla: "Falló"
-  resultadoDebil: "Débil"
-  resultadoNeutral: "Neutral"
-  resultadoSin: "Sin dato"
-  resultadoError: "Error al evaluar"
 
 enlaces:
   aviso: >-

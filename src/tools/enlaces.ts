@@ -36,27 +36,54 @@ export interface EnlaceSospechoso {
 const TOPE = 10;
 
 /**
- * Sufijos públicos de dos niveles que hay que mirar como uno solo. No es la lista
- * completa (son miles): es una aproximación con los más comunes, para que
- * `banco.com.ar` ↔ `banco.com.ar` no se marque por mirar sólo `com.ar`. Un sufijo
- * que falte sólo puede causar un aviso de más entre dos subdominios del mismo
- * sitio, nunca uno de menos en un fraude.
+ * Sufijos públicos de dos niveles que hay que mirar como uno solo, para que
+ * `banco.com.ar` ↔ `banco.com.ar` no se marque por comparar sólo `com.ar`. **No
+ * es la lista completa** (la PSL real tiene miles): es una aproximación con los
+ * más comunes.
+ *
+ * El costo de que falte un sufijo es un **aviso de menos**, no de más: dos
+ * dominios registrables distintos bajo un sufijo que no esté acá —`banco.co.in`
+ * vs `fraude.co.in`— colapsan los dos a `co.in` y se leen iguales, así que un
+ * mismatch real de esa clase de ccTLD **no se marca**. Es un falso negativo
+ * tolerable porque el aviso es informativo (el cuerpo va en un iframe sellado y
+ * los enlaces no navegan), no una barrera que se saltee. El arreglo de fondo es
+ * usar una PSL real; queda como seguimiento.
  */
 const SUFIJOS_DOBLES: ReadonlySet<string> = new Set([
+	// LATAM, donde está la mayoría de quienes usan el sistema.
 	'com.ar',
+	'net.ar',
+	'org.ar',
+	'gob.ar',
 	'com.br',
 	'com.mx',
 	'com.uy',
 	'com.co',
 	'com.pe',
+	'com.cl',
+	'com.ve',
+	'com.bo',
+	'com.py',
+	'com.ec',
+	// Otros de segundo nivel muy comunes.
 	'com.au',
 	'co.uk',
 	'org.uk',
+	'gov.uk',
+	'ac.uk',
 	'co.jp',
+	'ne.jp',
 	'co.nz',
 	'co.za',
+	'co.in',
+	'co.il',
+	'co.kr',
+	'com.es',
 	'com.tr',
 	'com.cn',
+	'com.hk',
+	'com.tw',
+	'com.sg',
 ]);
 
 /** Deshace las entidades que el saneador dejó en un atributo. */
