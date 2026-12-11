@@ -2313,6 +2313,72 @@ mod tests {
         assert_eq!(abierto.smime, None);
     }
 
+    // ── Autenticación del remitente (SPF/DKIM/DMARC) ─────────────────────────
+
+    /// Lo que el servidor de la persona informó llega a la ventana tal cual, en
+    /// minúsculas, para que `describeAutenticacion` lo traduzca.
+    #[test]
+    fn la_autenticacion_del_almacen_llega_a_la_ventana() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": {"spf": "pass", "dkim": "pass", "dmarc": "pass"}
+        })))
+        .unwrap();
+
+        assert_eq!(
+            abierto.authentication,
+            Some(AuthResults {
+                spf: Some(AuthResult::Pass),
+                dkim: Some(AuthResult::Pass),
+                dmarc: Some(AuthResult::Pass),
+            })
+        );
+        let a_la_ventana = serde_json::to_value(&abierto).unwrap();
+        assert_eq!(
+            a_la_ventana["authentication"],
+            serde_json::json!({"spf": "pass", "dkim": "pass", "dmarc": "pass"}),
+            "{a_la_ventana}"
+        );
+    }
+
+    /// Sin cabecera de confianza, `authentication` queda en `None` y a la
+    /// ventana le llega `null`: no hay distintivo ni aviso.
+    #[test]
+    fn un_mensaje_sin_autenticacion_se_abre_sin_ella() {
+        let sin_clave = opened_from_store(mensaje_del_almacen(serde_json::json!({}))).unwrap();
+        let con_null = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": null
+        })))
+        .unwrap();
+
+        assert_eq!(sin_clave.authentication, None);
+        assert_eq!(con_null.authentication, None);
+        assert!(serde_json::to_value(&sin_clave).unwrap()["authentication"].is_null());
+    }
+
+    /// Un método que falta queda en `None`, y un resultado que el servicio
+    /// agregue mañana cae en `Other` en vez de tirar la apertura del mensaje.
+    #[test]
+    fn un_resultado_de_autenticacion_desconocido_se_lee_como_other() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": {"spf": "fail", "dmarc": "resultado-futuro"}
+        })))
+        .unwrap();
+
+        let auth = abierto.authentication.unwrap();
+        assert_eq!(auth.spf, Some(AuthResult::Fail));
+        assert_eq!(auth.dkim, None);
+        assert_eq!(auth.dmarc, Some(AuthResult::Other));
+    }
+
+    /// La lectura en vivo no trae autenticación: el mensaje queda sin ella.
+    #[test]
+    fn la_lectura_en_vivo_no_trae_autenticacion() {
+        let respuesta = r#"{"texto":"Hola","recortado":false,"adjuntos":[]}"#;
+        let abierto: Abierto = serde_json::from_str(respuesta).unwrap();
+
+        assert_eq!(abierto.authentication, None);
+    }
+
     /// Pedir firmar viaja como `firmar: true`, el nombre que espera el servicio,
     /// y no como `sign`.
     #[test]
