@@ -160,6 +160,22 @@ function esPunycode(host: string): boolean {
 		.some((etiqueta) => etiqueta.startsWith('xn--'));
 }
 
+/**
+ * Si el host de un `href` es una IP cruda, no un nombre de dominio. `URL`
+ * devuelve la IPv6 entre corchetes (`[2001:db8::1]`) y la IPv4 como cuatro
+ * grupos de dígitos.
+ *
+ * Importa porque una IP cruda no tiene dominio registrable: sin esto, un destino
+ * IPv6 colapsa a dominio vacío y el mismatch se suprime (un `<a>` que dice
+ * «banco.com» y apunta a `[2001:db8::1]` no avisaría). La IPv4 caía por otro
+ * lado —sus dos últimos octetos se leían como un dominio registrable falso—,
+ * pero eso es frágil; acá se la reconoce de frente.
+ */
+function esIpLiteral(host: string): boolean {
+	if (host.startsWith('[') && host.endsWith(']')) return true;
+	return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+}
+
 const ANCLA = /<a\b([^>]*?)>([\s\S]*?)<\/a>/gi;
 const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 
@@ -214,8 +230,18 @@ export function enlacesEngañosos(html: string): EnlaceSospechoso[] {
 		if (hostTexto) {
 			const delTexto = dominioRegistrable(hostTexto);
 			const delHref = dominioRegistrable(host);
-			if (delTexto && delHref && delTexto !== delHref) {
-				motivo = 'mismatch';
+			// El texto visible nombra un dominio. Si el destino tiene dominio
+			// registrable, se comparan esos (un subdominio del mismo sitio no se
+			// marca). Si el destino es una IP cruda o un host sin dominio
+			// registrable —una sola etiqueta, un host de intranet—, nunca puede
+			// ser el sitio que el texto promete: es mismatch directo. Ése era el
+			// hueco: `banco.com` apuntando a una IP no avisaba.
+			if (delTexto) {
+				if (esIpLiteral(host) || !delHref) {
+					motivo = 'mismatch';
+				} else if (delTexto !== delHref) {
+					motivo = 'mismatch';
+				}
 			}
 		}
 		// El punycode se marca aunque el texto no prometa nada: un host `xn--` es

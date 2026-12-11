@@ -128,3 +128,17 @@ describe('enlacesEngañosos: limpieza del texto visible', () => {
 		expect(texto).not.toContain('<script');
 	});
 });
+
+describe('enlacesEngañosos: destino sin dominio registrable', () => {
+	test('un texto que nombra un dominio y un href a una IP cruda (IPv4 o IPv6) se marca', () => {
+		const ipv4 = enlacesEngañosos(a('https://185.2.3.4/', 'banco.com.ar'));
+		expect(ipv4).toHaveLength(1);
+		expect(ipv4[0]?.motivo).toBe('mismatch');
+		expect(ipv4[0]?.host).toBe('185.2.3.4');
+
+		const ipv6 = enlacesEngañosos(a('https://[2001:db8::1]/', 'banco.com.ar'));
+		expect(ipv6).toHaveLength(1);
+		expect(ipv6[0]?.motivo).toBe('mismatch');
+		expect(ipv6[0]?.host).toBe('[2001:db8::1]');
+	});
+});
