@@ -1,7 +1,7 @@
 {
   "name": "vasak-mail",
   "private": true,
-  "version": "0.33.4",
+  "version": "0.33.5",
   "type": "module",
   "scripts": {
     "dev": "bunx --bun vite",
@@ -16,7 +16,7 @@
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/api": "~2.12.5",
-    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-dialog": "~2.8.4",
     "@tauri-apps/plugin-shell": "^2.6.0",
     "@vasakgroup/plugin-config-manager": "^2.13.1",
     "@vasakgroup/plugin-vicons": "^2.2.3",
@@ -49,7 +49,8 @@
       "vite": "La 8 cambia rollup por rolldown: es un salto mayor del andamiaje de compilación, y lo que hay que verificar —que la ventana empaquetada abra y cargue igual— no lo dice ninguna prueba automática. Va en su propio PR; se saca cuando se pruebe la aplicación compilada con vite 8 dentro de la sesión.",
       "gtk (crate de Rust)": "Va atado a la 0.18 que usan tauri y webkit2gtk: otra versión metería una segunda copia de los enlaces a GTK. Se saca cuando tauri suba de gtk-rs.",
       "@tauri-apps/api": "La 2.13 va con el crate tauri 2.13, que todavía no resuelve: tauri-plugin y tauri-build fijan tauri-utils ~2.10, y el CLI de Tauri corta la compilación si el paquete de npm y el crate no coinciden en major.minor. Se saca cuando salgan los plugins y tauri-build compatibles con tauri 2.13 (cargo update -p tauri --precise 2.13.0 resuelve sin conflicto).",
-      "@tauri-apps/cli": "Va junto con @tauri-apps/api y el crate tauri: la 2.13 espera tauri 2.13. Misma condición de salida."
+      "@tauri-apps/cli": "Va junto con @tauri-apps/api y el crate tauri: la 2.13 espera tauri 2.13. Misma condición de salida.",
+      "@tauri-apps/plugin-dialog": "La 2.9 de npm no tiene crate par: el crate tauri-plugin-dialog tope es 2.8.4, y el CLI de Tauri corta la compilación si el paquete de npm y el crate no coinciden en major.minor. Se saca cuando el crate tauri-plugin-dialog llegue a 2.9."
     }
   },
   "overrides": {
