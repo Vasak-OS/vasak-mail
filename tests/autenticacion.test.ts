@@ -31,18 +31,24 @@ describe('describeAutenticacion: sospechoso', () => {
 	});
 });
 
-describe('describeAutenticacion: autenticado', () => {
-	test('DMARC que pasa es autenticado', () => {
-		expect(describeAutenticacion({ dmarc: 'pass' }).verdict).toBe('authenticated');
+describe('describeAutenticacion: lo que pasa no se afirma', () => {
+	test('un DMARC que pasa no da distintivo: el veredicto es «unknown»', () => {
+		const vista = describeAutenticacion({ dmarc: 'pass' });
+		expect(vista.verdict).toBe('unknown');
+		expect(vista.dmarc).toBe('pass');
 	});
 
-	test('sin DMARC, SPF y DKIM que pasan es autenticado', () => {
-		expect(describeAutenticacion({ spf: 'pass', dkim: 'pass' }).verdict).toBe('authenticated');
+	test('SPF y DKIM que pasan, sin DMARC, tampoco dan distintivo', () => {
+		expect(describeAutenticacion({ spf: 'pass', dkim: 'pass' }).verdict).toBe('unknown');
 	});
 
-	test('un solo método que pasa, sin DMARC, no alcanza', () => {
-		expect(describeAutenticacion({ spf: 'pass' }).verdict).toBe('unknown');
-		expect(describeAutenticacion({ dkim: 'pass' }).verdict).toBe('unknown');
+	test('nada de lo que pasa devuelve otra cosa que «suspicious» o «unknown»', () => {
+		const resultados: AuthResult[] = ['pass', 'fail', 'softfail', 'neutral', 'none', 'other'];
+		const permitidos = new Set(['suspicious', 'unknown']);
+		for (const spf of resultados)
+			for (const dkim of resultados)
+				for (const dmarc of [null, ...resultados])
+					expect(permitidos.has(describeAutenticacion({ spf, dkim, dmarc }).verdict)).toBe(true);
 	});
 });
 
