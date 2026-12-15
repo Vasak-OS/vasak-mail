@@ -143,11 +143,14 @@ function hostDelTexto(texto: string): string | null {
 		return hostDeHref(limpio);
 	}
 	// Un host pelado, con o sin ruta: `tu-banco.com`, `bücher.de/login`. La clase
-	// de caracteres admite letras de cualquier alfabeto (`\p{L}`), no sólo ASCII,
-	// para reconocer un dominio internacionalizado (IDN) en el texto visible; un
-	// `@`, un espacio o un `:` siguen quedando afuera igual que antes, así un correo
-	// o una frase cualquiera no se toman por un host.
-	const m = limpio.match(/^([\p{L}0-9-]+(?:\.[\p{L}0-9-]+)+)(?:[/?#].*)?$/u);
+	// de caracteres admite letras de cualquier alfabeto (`\p{L}`) y marcas
+	// combinantes (`\p{M}`), no sólo ASCII, para reconocer un dominio
+	// internacionalizado (IDN) en el texto visible —también en forma descompuesta,
+	// `bu` + U+0308, donde la diéresis es una marca y no una letra, que `URL`
+	// normaliza al mismo punycode que la forma precompuesta—; un `@`, un espacio o
+	// un `:` siguen quedando afuera igual que antes, así un correo o una frase
+	// cualquiera no se toman por un host.
+	const m = limpio.match(/^([\p{L}\p{M}0-9-]+(?:\.[\p{L}\p{M}0-9-]+)+)(?:[/?#].*)?$/u);
 	if (!m) return null;
 	// Se normaliza con `URL` (antepone `https://`): el constructor pasa el IDN a su
 	// forma punycode (`bücher.de` → `xn--bcher-kva.de`), la misma en la que

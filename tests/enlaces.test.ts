@@ -179,6 +179,30 @@ describe('enlacesEngañosos: IDN en el texto visible', () => {
 		expect(resultado.map((r) => r.motivo)).not.toContain('mismatch');
 	});
 
+	// Forma descompuesta (NFD) del mismo dominio: la `u` base más la diéresis
+	// combinante U+0308, que es una Mark (`\p{M}`) y no una Letter. Se escribe con
+	// el escape para que la marca combinante quede inequívoca.
+	test('un IDN en forma descompuesta (NFD) en el texto y un href ajeno se marca', () => {
+		const resultado = enlacesEngañosos(a('https://evil.com/x', 'bu\u0308cher.de'));
+		expect(resultado).toHaveLength(1);
+		expect(resultado[0]?.motivo).toBe('mismatch');
+		expect(resultado[0]?.host).toBe('evil.com');
+	});
+
+	test('un dominio en un alfabeto con marcas combinantes («हिन्दी.com») y un href ajeno se marca', () => {
+		const resultado = enlacesEngañosos(a('https://evil.com', '\u0939\u093F\u0928\u094D\u0926\u0940.com'));
+		expect(resultado).toHaveLength(1);
+		expect(resultado[0]?.motivo).toBe('mismatch');
+	});
+
+	test('la forma descompuesta y la precompuesta dan el mismo resultado con el mismo dominio', () => {
+		const href = 'https://xn--bcher-kva.de/x';
+		const nfd = enlacesEngañosos(a(href, 'bu\u0308cher.de'));
+		const nfc = enlacesEngañosos(a(href, 'b\u00FCcher.de'));
+		expect(nfd.map((r) => r.motivo)).not.toContain('mismatch');
+		expect(nfd.map((r) => [r.motivo, r.host])).toEqual(nfc.map((r) => [r.motivo, r.host]));
+	});
+
 	test('un texto con punto y acento que no es dominio («Sr.García») no se marca', () => {
 		expect(enlacesEngañosos(a('https://evil.com', 'Sr.García'))).toEqual([]);
 	});
