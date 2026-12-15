@@ -142,3 +142,60 @@ describe('enlacesEngañosos: destino sin dominio registrable', () => {
 		expect(ipv6[0]?.host).toBe('[2001:db8::1]');
 	});
 });
+
+describe('enlacesEngañosos: IDN en el texto visible', () => {
+	test('un dominio con letras no ASCII en el texto y un href a otro host se marca', () => {
+		const resultado = enlacesEngañosos(a('https://evil.com/x', 'bücher.de'));
+		expect(resultado).toHaveLength(1);
+		expect(resultado[0]?.motivo).toBe('mismatch');
+		expect(resultado[0]?.host).toBe('evil.com');
+	});
+
+	test('otro IDN con cedilla («façade.com») apuntando a un host ajeno se marca', () => {
+		const resultado = enlacesEngañosos(a('https://evil.com', 'façade.com'));
+		expect(resultado).toHaveLength(1);
+		expect(resultado[0]?.motivo).toBe('mismatch');
+		expect(resultado[0]?.host).toBe('evil.com');
+	});
+
+	test('un IDN en el texto con ruta («bücher.de/login») también cuenta como dominio nombrado', () => {
+		expect(enlacesEngañosos(a('https://evil.com', 'bücher.de/login'))[0]?.motivo).toBe(
+			'mismatch',
+		);
+	});
+
+	// Matiz: el href a un dominio IDN real siempre llega normalizado a punycode
+	// (`xn--…`), y el punycode se avisa por sí solo. Por eso el aviso que queda
+	// con el mismo dominio no es 'mismatch' sino 'punycode': lo que se prueba es
+	// que NO haya falso mismatch, no que la lista esté vacía.
+	test('el IDN del texto y un href al mismo dominio no es mismatch (queda el aviso punycode)', () => {
+		const resultado = enlacesEngañosos(a('https://xn--bcher-kva.de/libros', 'bücher.de'));
+		expect(resultado.map((r) => r.motivo)).not.toContain('mismatch');
+		expect(resultado[0]?.motivo).toBe('punycode');
+	});
+
+	test('un subdominio del mismo dominio registrable IDN no es mismatch', () => {
+		const resultado = enlacesEngañosos(a('https://shop.xn--bcher-kva.de/x', 'bücher.de'));
+		expect(resultado.map((r) => r.motivo)).not.toContain('mismatch');
+	});
+
+	test('un texto con punto y acento que no es dominio («Sr.García») no se marca', () => {
+		expect(enlacesEngañosos(a('https://evil.com', 'Sr.García'))).toEqual([]);
+	});
+
+	test('un decimal o una versión («v1.2») no se marca', () => {
+		expect(enlacesEngañosos(a('https://evil.com', 'v1.2'))).toEqual([]);
+	});
+
+	test('una palabra IDN sin punto («münchen») no se marca', () => {
+		expect(enlacesEngañosos(a('https://evil.com', 'münchen'))).toEqual([]);
+	});
+
+	test('una frase con acentos («Ver la factura acá») no se marca', () => {
+		expect(enlacesEngañosos(a('https://evil.com', 'Ver la factura acá'))).toEqual([]);
+	});
+
+	test('una dirección de correo como texto («contacto@banco.com») no se toma por un host', () => {
+		expect(enlacesEngañosos(a('https://evil.com', 'contacto@banco.com'))).toEqual([]);
+	});
+});
