@@ -142,12 +142,25 @@ function hostDelTexto(texto: string): string | null {
 	if (/^https?:\/\//i.test(limpio)) {
 		return hostDeHref(limpio);
 	}
-	// Un host pelado, con o sin ruta: `tu-banco.com`, `tu-banco.com/login`.
-	const m = limpio.match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[/?#].*)?$/i);
+	// Un host pelado, con o sin ruta: `tu-banco.com`, `bücher.de/login`. La clase
+	// de caracteres admite letras de cualquier alfabeto (`\p{L}`) y marcas
+	// combinantes (`\p{M}`), no sólo ASCII, para reconocer un dominio
+	// internacionalizado (IDN) en el texto visible —también en forma descompuesta,
+	// `bu` + U+0308, donde la diéresis es una marca y no una letra, que `URL`
+	// normaliza al mismo punycode que la forma precompuesta—; un `@`, un espacio o
+	// un `:` siguen quedando afuera igual que antes, así un correo o una frase
+	// cualquiera no se toman por un host.
+	const m = limpio.match(/^([\p{L}\p{M}0-9-]+(?:\.[\p{L}\p{M}0-9-]+)+)(?:[/?#].*)?$/u);
 	if (!m) return null;
-	const host = m[1];
-	// Tiene que terminar en un TLD de letras: descarta `v1.2`, `archivo.zip`… no,
-	// `.zip` es un TLD real; se exige al menos un punto y un TLD de 2+ letras.
+	// Se normaliza con `URL` (antepone `https://`): el constructor pasa el IDN a su
+	// forma punycode (`bücher.de` → `xn--bcher-kva.de`), la misma en la que
+	// `hostDeHref` entrega el host del destino, para que `dominioRegistrable` los
+	// compare con el mismo criterio. Reusa esa normalización en vez de repetirla.
+	const host = hostDeHref(`https://${m[1]}`);
+	if (!host) return null;
+	// Tiene que terminar en un TLD de letras: descarta `v1.2` y un host todo-IDN
+	// cuyo TLD quede en punycode (`xn--…`, con dígitos). `.zip` es un TLD real, así
+	// que se exige al menos un punto y un TLD de 2+ letras, no una lista.
 	if (!/\.[a-z]{2,}$/i.test(host)) return null;
 	return host;
 }
