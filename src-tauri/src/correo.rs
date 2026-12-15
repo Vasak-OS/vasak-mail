@@ -355,10 +355,38 @@ where
 /// no se encontró— también cae en vacío: sin un valor de confianza no se puede
 /// afirmar «autenticado» (fail-safe), y un problema para leerlo no debe trabar la
 /// apertura del mensaje.
+///
+/// Y **tampoco debe trabarla una respuesta que no llega**: `call_store` no tiene
+/// tope de tiempo a propósito (la primera lectura puede abrir el diálogo de
+/// permiso de `vasak-permissions`), pero este dato es opcional —decide un
+/// distintivo— y se pide sobre un mensaje que ya está en la mano, con el permiso
+/// del almacén ya resuelto al traerlo. Si el almacén no responde, se acota la
+/// espera y se abre el mensaje sin el distintivo: `unwrap_or_default` atrapa un
+/// error, no una llamada colgada, así que el tope de tiempo es lo que cierra el
+/// fail-safe.
+const TRUSTED_AUTHSERV_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
 async fn trusted_authserv_id(account_id: &str) -> String {
-    call_store("GetTrustedAuthservId", &(account_id,))
-        .await
-        .unwrap_or_default()
+    leer_opcional_con_tope(
+        TRUSTED_AUTHSERV_DEADLINE,
+        call_store("GetTrustedAuthservId", &(account_id,)),
+    )
+    .await
+}
+
+/// Acota una lectura **opcional** del almacén a `deadline` y la reduce a texto:
+/// la respuesta si llega a tiempo, cadena vacía si falla **o si no llega**. El
+/// tope de tiempo es la pieza que cierra el fail-safe —`unwrap_or_default` atrapa
+/// un error, no una llamada colgada—; está separada de la llamada para poder
+/// probarla con un futuro cualquiera, sin levantar un bus.
+async fn leer_opcional_con_tope<F>(deadline: std::time::Duration, lectura: F) -> String
+where
+    F: std::future::Future<Output = Result<String, String>>,
+{
+    match tokio::time::timeout(deadline, lectura).await {
+        Ok(respuesta) => respuesta.unwrap_or_default(),
+        Err(_) => String::new(),
+    }
 }
 
 /// Una casilla tal como la guarda el almacén.
@@ -3721,5 +3749,44 @@ mod tests {
     fn una_respuesta_que_no_es_json_se_rechaza() {
         assert!(outcome_of("entero").is_err());
         assert!(outcome_of("").is_err());
+    }
+
+    // ── Tope de tiempo del `authserv-id` de confianza (vasak-mail#101) ───────
+
+    #[tokio::test]
+    async fn la_lectura_que_llega_en_tiempo_se_devuelve_tal_cual() {
+        let leido = leer_opcional_con_tope(std::time::Duration::from_secs(5), async {
+            Ok::<String, String>("mx.google.com".into())
+        })
+        .await;
+        assert_eq!(leido, "mx.google.com");
+    }
+
+    #[tokio::test]
+    async fn la_lectura_con_error_queda_vacia() {
+        let leido = leer_opcional_con_tope(std::time::Duration::from_secs(5), async {
+            Err::<String, String>("el almacén no responde".into())
+        })
+        .await;
+        assert_eq!(leido, "");
+    }
+
+    /// La que importa: un almacén colgado no cuelga la apertura del mensaje. Sin
+    /// el tope, la lectura nunca vuelve; el `timeout` externo hace que en ese caso
+    /// la prueba falle en vez de colgarse.
+    #[tokio::test]
+    async fn la_lectura_que_no_llega_nunca_vuelve_vacia_y_no_cuelga() {
+        let leida = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            leer_opcional_con_tope(
+                std::time::Duration::from_millis(20),
+                std::future::pending::<Result<String, String>>(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            leida.expect("la lectura colgada tendría que haber vuelto por el tope"),
+            ""
+        );
     }
 }
