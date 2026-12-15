@@ -131,6 +131,14 @@ export interface Abierto {
 	 * `tools/autenticacion.ts`.
 	 */
 	authentication?: AuthResults | null;
+	/**
+	 * El `authserv-id` de **confianza** de la cuenta (`GetTrustedAuthservId`): con
+	 * qué nombre se identifica su servidor de entrada. Vacío/ausente si la cuenta
+	 * no lo tiene configurado —y entonces no hay distintivo «autenticado»
+	 * (fail-safe)—. Se compara con `authentication.authserv_id`. Ver
+	 * `tools/autenticacion.ts`.
+	 */
+	trusted_authserv_id?: string;
 }
 
 /** Un archivo para pegar a un mensaje, ya leído. */

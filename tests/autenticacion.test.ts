@@ -78,3 +78,97 @@ describe('describeAutenticacion: sin información', () => {
 		expect(vista.verdict).toBe('unknown');
 	});
 });
+
+describe('describeAutenticacion: remitente autenticado (vasak-mail#101)', () => {
+	const PASA = { spf: 'pass', dkim: 'pass', dmarc: 'pass' } as const;
+	const veredicto = (authserv_id: string | null | undefined, trusted?: string | null) =>
+		describeAutenticacion({ ...PASA, authserv_id }, trusted).verdict;
+
+	test('con DMARC que pasa y el mismo authserv-id (otra caja ASCII) se afirma autenticado', () => {
+		expect(veredicto('MX.Google.com', 'mx.google.com')).toBe('authenticated');
+		expect(veredicto('mx.google.com', 'MX.GOOGLE.COM')).toBe('authenticated');
+		expect(veredicto('mx.google.com', 'mx.google.com')).toBe('authenticated');
+	});
+
+	test('sin authserv-id de confianza configurado nunca se afirma', () => {
+		expect(veredicto('mx.google.com', '')).toBe('unknown');
+		expect(veredicto('mx.google.com', undefined)).toBe('unknown');
+		expect(veredicto('mx.google.com', null)).toBe('unknown');
+		expect(veredicto('mx.google.com', '   ')).toBe('unknown');
+		// Sin el segundo argumento, como llaman las pruebas y los usos viejos.
+		expect(describeAutenticacion({ ...PASA, authserv_id: 'mx.google.com' }).verdict).toBe(
+			'unknown',
+		);
+	});
+
+	test('sin authserv-id observado nunca se afirma', () => {
+		expect(veredicto('', 'mx.google.com')).toBe('unknown');
+		expect(veredicto(null, 'mx.google.com')).toBe('unknown');
+		expect(veredicto(undefined, 'mx.google.com')).toBe('unknown');
+		expect(veredicto('   ', 'mx.google.com')).toBe('unknown');
+		// Dos vacíos no coinciden.
+		expect(veredicto('', '')).toBe('unknown');
+		expect(veredicto('  ', '  ')).toBe('unknown');
+	});
+
+	test('un authserv-id observado distinto del de confianza no se afirma', () => {
+		expect(veredicto('mx.evil.test', 'mx.google.com')).toBe('unknown');
+		expect(veredicto('mx.google.com.evil.test', 'mx.google.com')).toBe('unknown');
+		expect(veredicto('google.com', 'mx.google.com')).toBe('unknown');
+	});
+
+	test('los extremos en blanco se recortan pero lo de adentro se compara literal', () => {
+		expect(veredicto('  mx.google.com ', 'mx.google.com')).toBe('authenticated');
+		expect(veredicto('mx.google .com', 'mx.google.com')).toBe('unknown');
+	});
+
+	test('la comparación no fabrica coincidencias con pliegues de Unicode ni puntos', () => {
+		// Punto final.
+		expect(veredicto('mx.google.com.', 'mx.google.com')).toBe('unknown');
+		expect(veredicto('mx.google.com', 'mx.google.com.')).toBe('unknown');
+		// Kelvin (U+212A) se pliega a «k» con toLowerCase: no debe coincidir.
+		expect(veredicto('Kx.example.com', 'kx.example.com')).toBe('unknown');
+		// İ (U+0130) tampoco.
+		expect(veredicto('İmap.example.com', 'imap.example.com')).toBe('unknown');
+		// Homóglifo: «ο» griega (U+03BF) en lugar de «o».
+		expect(veredicto('mx.gοοgle.com', 'mx.google.com')).toBe('unknown');
+	});
+
+	test('DMARC es estricto: SPF y/o DKIM que pasan no alcanzan sin DMARC en pass', () => {
+		const confianza = 'mx.google.com';
+		for (const dmarc of [undefined, null, 'none', 'neutral', 'softfail', 'temperror'] as const) {
+			for (const [spf, dkim] of [
+				['pass', 'pass'],
+				['pass', null],
+				[null, 'pass'],
+			] as const) {
+				const vista = describeAutenticacion(
+					{ authserv_id: 'mx.google.com', spf, dkim, dmarc },
+					confianza,
+				);
+				expect(vista.verdict).toBe('unknown');
+			}
+		}
+	});
+
+	test('un DMARC fallido es sospechoso aunque el authserv-id coincida', () => {
+		const vista = describeAutenticacion(
+			{ authserv_id: 'mx.google.com', spf: 'pass', dkim: 'pass', dmarc: 'fail' },
+			'mx.google.com',
+		);
+		expect(vista.verdict).toBe('suspicious');
+	});
+
+	test('lo sospechoso gana sobre la coincidencia del authserv-id (sin DMARC, SPF fallido)', () => {
+		const vista = describeAutenticacion(
+			{ authserv_id: 'mx.google.com', spf: 'fail', dkim: null },
+			'mx.google.com',
+		);
+		expect(vista.verdict).toBe('suspicious');
+	});
+
+	test('sin autenticación no se afirma nada', () => {
+		expect(describeAutenticacion(null, 'mx.google.com').verdict).toBe('unknown');
+		expect(describeAutenticacion(undefined, 'mx.google.com').verdict).toBe('unknown');
+	});
+});
