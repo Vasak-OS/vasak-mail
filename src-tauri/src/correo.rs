@@ -174,8 +174,17 @@ pub enum AuthResult {
 /// persona en `Authentication-Results`. `None` en `Abierto` quiere decir que no
 /// había cabecera de confianza; un campo en `None` quiere decir que ese método no
 /// estaba. Sólo lo trae el almacén: la lectura en vivo no lo tiene.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AuthResults {
+    /// El `authserv-id` con el que se identifica el servidor que estampó esta
+    /// cabecera (p. ej. `mx.google.com`), tal como vino: recortado, **sin** pasar
+    /// a minúsculas. Lo conserva el sincronizador (vasak-mail#101). `None` si no
+    /// había uno legible. Es lo que la ventana coteja contra el `authserv-id` de
+    /// confianza de la cuenta ([`Abierto::trusted_authserv_id`]) para decidir si
+    /// la cabecera es de veras del servidor de la persona: sin esa coincidencia
+    /// un `pass` no puede afirmarse como «autenticado». Ver `tools/autenticacion.ts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authserv_id: Option<String>,
     #[serde(default)]
     pub spf: Option<AuthResult>,
     #[serde(default)]
@@ -232,6 +241,14 @@ pub struct Abierto {
     /// Sólo del almacén, como la firma.
     #[serde(default)]
     pub authentication: Option<AuthResults>,
+    /// El `authserv-id` de **confianza** de la cuenta: el nombre con el que se
+    /// identifica el servidor de entrada de esta cuenta (`GetTrustedAuthservId`
+    /// del almacén). Vacío si la cuenta no lo tiene configurado —y entonces no se
+    /// puede afirmar «autenticado» (fail-safe)— o si no hubo un `authserv-id`
+    /// observado que cotejar. La ventana lo compara, ASCII sin distinguir
+    /// mayúsculas, contra `authentication.authserv_id`. Ver `tools/autenticacion.ts`.
+    #[serde(default)]
+    pub trusted_authserv_id: String,
 }
 
 /// Cuántos mensajes se piden del almacén por casilla: los mismos que mostraba
@@ -326,6 +343,50 @@ where
         .call_json(metodo, argumentos)
         .await
         .map_err(|e| describe(metodo, &e))
+}
+
+/// El `authserv-id` de **confianza** de una cuenta, o cadena vacía si no tiene
+/// ninguno configurado (`GetTrustedAuthservId` del almacén, vasak-mail#101). Va
+/// por el mismo cliente comprobado que el resto del almacén: preguntarle a un
+/// impostor cuál es el servidor de confianza de la cuenta forzaría coincidencias
+/// falsas, así que esta respuesta tiene que venir del dueño de verdad.
+///
+/// Cualquier error —el servicio no está, el método todavía no existe, la cuenta
+/// no se encontró— también cae en vacío: sin un valor de confianza no se puede
+/// afirmar «autenticado» (fail-safe), y un problema para leerlo no debe trabar la
+/// apertura del mensaje.
+///
+/// Y **tampoco debe trabarla una respuesta que no llega**: `call_store` no tiene
+/// tope de tiempo a propósito (la primera lectura puede abrir el diálogo de
+/// permiso de `vasak-permissions`), pero este dato es opcional —decide un
+/// distintivo— y se pide sobre un mensaje que ya está en la mano, con el permiso
+/// del almacén ya resuelto al traerlo. Si el almacén no responde, se acota la
+/// espera y se abre el mensaje sin el distintivo: `unwrap_or_default` atrapa un
+/// error, no una llamada colgada, así que el tope de tiempo es lo que cierra el
+/// fail-safe.
+const TRUSTED_AUTHSERV_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn trusted_authserv_id(account_id: &str) -> String {
+    leer_opcional_con_tope(
+        TRUSTED_AUTHSERV_DEADLINE,
+        call_store("GetTrustedAuthservId", &(account_id,)),
+    )
+    .await
+}
+
+/// Acota una lectura **opcional** del almacén a `deadline` y la reduce a texto:
+/// la respuesta si llega a tiempo, cadena vacía si falla **o si no llega**. El
+/// tope de tiempo es la pieza que cierra el fail-safe —`unwrap_or_default` atrapa
+/// un error, no una llamada colgada—; está separada de la llamada para poder
+/// probarla con un futuro cualquiera, sin levantar un bus.
+async fn leer_opcional_con_tope<F>(deadline: std::time::Duration, lectura: F) -> String
+where
+    F: std::future::Future<Output = Result<String, String>>,
+{
+    match tokio::time::timeout(deadline, lectura).await {
+        Ok(respuesta) => respuesta.unwrap_or_default(),
+        Err(_) => String::new(),
+    }
 }
 
 /// Una casilla tal como la guarda el almacén.
@@ -576,6 +637,10 @@ fn opened_from_store(m: StoredMessage) -> Option<Abierto> {
         smime: m.smime,
         pgp: m.pgp,
         authentication: m.authentication,
+        // Vacío acá: el `authserv-id` de confianza no está en el mensaje del
+        // almacén. Lo completa `open_message` después, preguntándole al almacén
+        // por la cuenta, y sólo si hay un `authserv-id` observado que cotejar.
+        trusted_authserv_id: String::new(),
     })
 }
 
@@ -675,7 +740,21 @@ pub async fn open_message(
                 if !is_requested(&guardado, casilla, uid) {
                     // Otro mensaje con el mismo número: se va al servidor por
                     // el que se pidió.
-                } else if let Some(abierto) = opened_from_store(guardado) {
+                } else if let Some(mut abierto) = opened_from_store(guardado) {
+                    // El `authserv-id` de confianza sólo hace falta si hay uno
+                    // observado que cotejar: sin cabecera de confianza —o sin un
+                    // `authserv-id` en ella— no hay nada que afirmar, y se evita
+                    // preguntarle al almacén de más. La comparación la hace la
+                    // ventana (`tools/autenticacion.ts`); acá sólo se traen los
+                    // dos valores.
+                    if abierto
+                        .authentication
+                        .as_ref()
+                        .and_then(|a| a.authserv_id.as_deref())
+                        .is_some_and(|id| !id.trim().is_empty())
+                    {
+                        abierto.trusted_authserv_id = trusted_authserv_id(account_id).await;
+                    }
                     return Ok(abierto);
                 }
             }
@@ -2327,6 +2406,7 @@ mod tests {
         assert_eq!(
             abierto.authentication,
             Some(AuthResults {
+                authserv_id: None,
                 spf: Some(AuthResult::Pass),
                 dkim: Some(AuthResult::Pass),
                 dmarc: Some(AuthResult::Pass),
@@ -2338,6 +2418,46 @@ mod tests {
             serde_json::json!({"spf": "pass", "dkim": "pass", "dmarc": "pass"}),
             "{a_la_ventana}"
         );
+    }
+
+    /// El `authserv-id` observado se conserva tal cual (sin pasar a minúsculas):
+    /// es lo que la ventana coteja contra el de confianza. vasak-mail#101.
+    #[test]
+    fn el_authserv_id_del_almacen_llega_a_la_ventana() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": {"authserv_id": "MX.Google.com", "dmarc": "pass"}
+        })))
+        .unwrap();
+
+        let auth = abierto.authentication.unwrap();
+        assert_eq!(auth.authserv_id.as_deref(), Some("MX.Google.com"));
+        assert_eq!(auth.dmarc, Some(AuthResult::Pass));
+    }
+
+    /// Un almacén que no trae `authserv_id` no rompe la apertura: queda en `None`.
+    #[test]
+    fn sin_authserv_id_en_el_almacen_queda_en_none() {
+        let abierto = opened_from_store(mensaje_del_almacen(serde_json::json!({
+            "authentication": {"spf": "pass", "dkim": "pass", "dmarc": "pass"}
+        })))
+        .unwrap();
+
+        assert_eq!(abierto.authentication.unwrap().authserv_id, None);
+    }
+
+    /// Un `Abierto` sin el campo (la lectura en vivo) se deserializa con el
+    /// `authserv-id` de confianza vacío: no configurado, y entonces no se afirma.
+    #[test]
+    fn un_abierto_sin_authserv_id_de_confianza_lo_deja_vacio() {
+        let mut json = serde_json::to_value(Abierto {
+            trusted_authserv_id: "mx.google.com".into(),
+            ..Abierto::default()
+        })
+        .unwrap();
+        json.as_object_mut().unwrap().remove("trusted_authserv_id");
+        let abierto: Abierto = serde_json::from_value(json).unwrap();
+        assert_eq!(abierto.trusted_authserv_id, "");
+        assert!(abierto.authentication.is_none());
     }
 
     /// Sin cabecera de confianza, `authentication` queda en `None` y a la
@@ -3629,5 +3749,44 @@ mod tests {
     fn una_respuesta_que_no_es_json_se_rechaza() {
         assert!(outcome_of("entero").is_err());
         assert!(outcome_of("").is_err());
+    }
+
+    // ── Tope de tiempo del `authserv-id` de confianza (vasak-mail#101) ───────
+
+    #[tokio::test]
+    async fn la_lectura_que_llega_en_tiempo_se_devuelve_tal_cual() {
+        let leido = leer_opcional_con_tope(std::time::Duration::from_secs(5), async {
+            Ok::<String, String>("mx.google.com".into())
+        })
+        .await;
+        assert_eq!(leido, "mx.google.com");
+    }
+
+    #[tokio::test]
+    async fn la_lectura_con_error_queda_vacia() {
+        let leido = leer_opcional_con_tope(std::time::Duration::from_secs(5), async {
+            Err::<String, String>("el almacén no responde".into())
+        })
+        .await;
+        assert_eq!(leido, "");
+    }
+
+    /// La que importa: un almacén colgado no cuelga la apertura del mensaje. Sin
+    /// el tope, la lectura nunca vuelve; el `timeout` externo hace que en ese caso
+    /// la prueba falle en vez de colgarse.
+    #[tokio::test]
+    async fn la_lectura_que_no_llega_nunca_vuelve_vacia_y_no_cuelga() {
+        let leida = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            leer_opcional_con_tope(
+                std::time::Duration::from_millis(20),
+                std::future::pending::<Result<String, String>>(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            leida.expect("la lectura colgada tendría que haber vuelto por el tope"),
+            ""
+        );
     }
 }

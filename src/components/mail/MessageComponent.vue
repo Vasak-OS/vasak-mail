@@ -12,6 +12,7 @@ import {
 	RevealTransition,
 } from '@vasakgroup/vue-libvasak';
 import { computed, nextTick, ref, watch } from 'vue';
+import AuthBadges from '@/components/mail/AuthBadges.vue';
 import MomentPicker from '@/components/mail/MomentPicker.vue';
 import PgpBadges from '@/components/mail/PgpBadges.vue';
 import SmimeBadges from '@/components/mail/SmimeBadges.vue';
@@ -89,7 +90,9 @@ const attachments = computed(() => visibleAttachments(props.cuerpo?.adjuntos ?? 
  * remitente falsificado— lo dice un aviso al lado del remitente. Ver
  * `tools/autenticacion.ts`.
  */
-const autenticacion = computed(() => describeAutenticacion(props.cuerpo?.authentication));
+const autenticacion = computed(() =>
+	describeAutenticacion(props.cuerpo?.authentication, props.cuerpo?.trusted_authserv_id)
+);
 
 /** El formato del mensaje abierto, si trajo alguno. */
 const formato = computed(() => props.cuerpo?.con_formato ?? null);
@@ -358,6 +361,12 @@ const cuando = computed(() => {
                no verifica ni descifra nada. -->
           <SmimeBadges v-if="cuerpo" :view="smime" />
           <PgpBadges v-if="cuerpo" :view="pgp" />
+
+          <!-- El remitente autenticado. Es un distintivo positivo y sólo aparece
+               cuando la cabecera se pudo atar al servidor de la cuenta (su
+               `authserv-id` coincide) y DMARC pasó: eso es lo que lo hace no
+               falsificable. Ver `tools/autenticacion.ts`. -->
+          <AuthBadges v-if="cuerpo && autenticacion.verdict === 'authenticated'" />
 
           <!-- El remitente falsificado. No es un distintivo: es un aviso, y va
                acá, pegado al remitente que pone en duda. DMARC comprueba que el

@@ -175,10 +175,20 @@ redactar:
   clave_no: "Sin clave usable"
   respuestaACifrado: Estás respondiendo a un mensaje cifrado. La respuesta cita su texto y sale sin cifrar.
 autenticacion:
-  # El aviso de remitente falsificado, al lado del remitente. No hay distintivo
-  # positivo: un `pass` no se afirma sin validar el `authserv-id` (seguimiento),
-  # porque sobre una cabecera que el remitente pudo poner sería una mentira
-  # (decisión #2). Sólo se avisa ante la falla, que no es falsificable.
+  # El distintivo de remitente autenticado y el aviso de remitente falsificado,
+  # los dos al lado del remitente. El distintivo positivo (vasak-mail#101) sólo
+  # aparece cuando la cabecera se pudo atar al servidor de la cuenta —su
+  # `authserv-id` coincide con el de confianza— y DMARC pasó: ahí no es
+  # falsificable, porque una cabecera puesta por el remitente trae otro
+  # `authserv-id` y no coincide. El aviso aparece ante la falla, que nadie forja
+  # en contra de uno. Lo que no alcanza para ninguno no se muestra (decisión #2).
+  autenticado: Remitente autenticado
+  autenticadoTitulo: Remitente autenticado
+  autenticadoPorQue: >-
+    El servidor de tu cuenta comprobó que este correo viene de veras del dominio
+    que dice (SPF, DKIM y DMARC), y fue ese servidor quien lo comprobó, no quien
+    lo mandó. No garantiza que el contenido sea seguro: seguí mirando qué pide y a
+    dónde llevan sus enlaces.
   falsificado: >-
     Posible remitente falsificado: tu servidor no pudo verificar que este correo
     venga del dominio que dice. Desconfiá de lo que pide y de sus enlaces.
