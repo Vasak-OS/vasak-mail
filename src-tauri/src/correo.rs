@@ -125,8 +125,11 @@ pub enum Encryption {
 /// El estado S/MIME de un mensaje, tal como lo guarda el servicio. `None` en
 /// `Abierto` quiere decir que no venía ni firmado ni cifrado.
 ///
-/// `valid` hoy es siempre `false` (la validación de confianza X.509 es un
-/// seguimiento del servicio), y la ventana **no lo usa para afirmar nada**.
+/// `valid` es el resultado de la validación de confianza X.509 del servicio
+/// (vasak-accounts#191): `true` sólo cuando la firma cerró **y** su certificado
+/// encadena hasta una ancla de confianza configurada en la cuenta. La ventana lo
+/// lee para mostrar el veredicto de confianza (vasak-mail#109), con `=== true`
+/// estricto y únicamente junto a un firmante.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SmimeStatus {
     #[serde(default)]
