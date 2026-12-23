@@ -200,6 +200,15 @@ enlaces:
   sinTexto: "(enlace sin texto)"
 
 smime:
+  # El distintivo positivo (vasak-mail#109): la firma cerró y su certificado
+  # ancla en una autoridad de confianza de la cuenta, lo validó el motor X.509
+  # de vasak-accounts. `{0}` es la dirección del certificado que firmó.
+  firmadoValido: "Firma verificada — {0}"
+  firmaValidaTitulo: Firma de confianza
+  firmaValidaPorQue: >-
+    La firma es íntegra, corresponde a quien lo mandó y su certificado lo emitió
+    una autoridad que configuraste como de confianza. No garantiza que el
+    contenido sea seguro: seguí mirando qué pide y a dónde llevan sus enlaces.
   # `{0}` es la dirección del certificado que firmó. Nunca «válida»: lo que se
   # comprobó es la firma, no que una autoridad respalde el certificado.
   firmadoNoVerificado: "Firmado, no verificado — {0}"
