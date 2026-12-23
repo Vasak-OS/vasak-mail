@@ -4,7 +4,7 @@
  *
  * Se monta con el catálogo **de verdad** (`src-tauri/locales/es.yml`) y no con
  * las claves crudas: lo que importa es lo que la persona lee —«Firmado, no
- * verificado — ana@…» y jamás «válida»—, y una clave cruda no dice nada de eso.
+ * verificado — ana@…» o «Firma verificada — ana@…» según el veredicto—, y una clave cruda no dice nada de eso.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -128,6 +128,15 @@ async function verMensaje(cuerpo: Abierto | null) {
 	return vista;
 }
 
+/** Los íconos que pintó la vista (`<img src="simbolo:NOMBRE">`), sin contar comentarios. */
+function iconos(vista: VueWrapper): string[] {
+	return vista
+		.findAll('img')
+		.map((img) => img.attributes('src') ?? '')
+		.filter((src) => src.startsWith('simbolo:'))
+		.map((src) => src.slice('simbolo:'.length));
+}
+
 describe('el mensaje: distintivos de firma y cifrado', () => {
 	test('sin S/MIME no hay ningún distintivo ni aviso, y el cuerpo se ve', async () => {
 		const vista = await verMensaje(abierto());
@@ -140,29 +149,65 @@ describe('el mensaje: distintivos de firma y cifrado', () => {
 		expect(texto).not.toContain(es['smime.cuerpoNoDisponible']);
 	});
 
-	test('firmado: «Firmado, no verificado — firmante», y nunca «válida»', async () => {
+	test('firmado sin confianza: «Firmado, no verificado — firmante», y nunca «verificada»', async () => {
 		const vista = await verMensaje(abierto({ smime: smime({ signer: 'ana@ejemplo.org' }) }));
 		const texto = vista.text();
 
 		expect(texto).toContain('Firmado, no verificado — ana@ejemplo.org');
-		expect(texto).not.toMatch(/v[áa]lid/i);
+		expect(texto).not.toContain('Firma verificada');
+		expect(texto).not.toMatch(/verificada/i);
 		expect(texto).toContain('El texto secreto del mensaje');
 	});
 
-	test('firmado aunque llegue `valid: true`: sigue diciendo «no verificado»', async () => {
+	test('firmado con `valid: false` explícito: sigue «no verificado», sin pastilla positiva', async () => {
+		const vista = await verMensaje(
+			abierto({ smime: smime({ valid: false, signer: 'ana@ejemplo.org' }) })
+		);
+		const texto = vista.text();
+
+		expect(texto).toContain('Firmado, no verificado — ana@ejemplo.org');
+		expect(texto).not.toContain('Firma verificada');
+		expect(iconos(vista)).not.toContain('emblem-ok-symbolic');
+	});
+
+	test('firmado y de confianza (`valid: true`): «Firma verificada — firmante»', async () => {
 		const vista = await verMensaje(
 			abierto({ smime: smime({ valid: true, signer: 'ana@ejemplo.org' }) })
 		);
 		const texto = vista.text();
 
-		expect(texto).toContain('Firmado, no verificado — ana@ejemplo.org');
-		expect(texto).not.toMatch(/v[áa]lid/i);
+		expect(texto).toContain('Firma verificada — ana@ejemplo.org');
+		// La pastilla positiva reemplaza a la otra: no salen las dos a la vez.
+		expect(texto).not.toContain('Firmado, no verificado');
+		expect(texto).toContain('El texto secreto del mensaje');
+	});
+
+	test('la firma de confianza lleva el ícono de visto bueno, la otra el del certificado', async () => {
+		const confiable = await verMensaje(
+			abierto({ smime: smime({ valid: true, signer: 'ana@ejemplo.org' }) })
+		);
+		expect(iconos(confiable)).toContain('emblem-ok-symbolic');
+		expect(iconos(confiable)).not.toContain('application-certificate-symbolic');
+
+		const noConfiable = await verMensaje(abierto({ smime: smime({ signer: 'ana@ejemplo.org' }) }));
+		expect(iconos(noConfiable)).toContain('application-certificate-symbolic');
+		expect(iconos(noConfiable)).not.toContain('emblem-ok-symbolic');
+	});
+
+	test('`valid: true` sin firmante no pinta ninguna pastilla de firma', async () => {
+		const vista = await verMensaje(abierto({ smime: smime({ valid: true, signer: null }) }));
+		const texto = vista.text();
+
+		expect(texto).not.toContain('Firma verificada');
+		expect(texto).not.toContain('Firmado');
+		expect(iconos(vista)).not.toContain('emblem-ok-symbolic');
 	});
 
 	test('sin firmante no hay distintivo de firma', async () => {
 		const vista = await verMensaje(abierto({ smime: smime({ signer: null }) }));
 
 		expect(vista.text()).not.toContain('Firmado');
+		expect(vista.text()).not.toContain('Firma verificada');
 	});
 
 	test('cifrado y abierto: candado «Cifrado» y el cuerpo descifrado a la vista', async () => {
@@ -184,6 +229,16 @@ describe('el mensaje: distintivos de firma y cifrado', () => {
 		expect(texto).toContain('Firmado, no verificado — ana@ejemplo.org');
 	});
 
+	test('firmado de confianza y cifrado abierto: «Cifrado» y «Firma verificada» a la vez', async () => {
+		const vista = await verMensaje(
+			abierto({ smime: smime({ valid: true, signer: 'ana@ejemplo.org', encryption: 'opened' }) })
+		);
+		const texto = vista.text();
+
+		expect(texto).toContain(es['smime.cifrado']);
+		expect(texto).toContain('Firma verificada — ana@ejemplo.org');
+	});
+
 	test('el clic en la firma explica por qué no está verificada', async () => {
 		const vista = await verMensaje(abierto({ smime: smime({ signer: 'ana@ejemplo.org' }) }));
 		const chip = vista.findAll('button').find((b) => b.text().includes('Firmado, no verificado'));
@@ -193,6 +248,22 @@ describe('el mensaje: distintivos de firma y cifrado', () => {
 		await asentar();
 
 		expect(document.body.textContent).toContain(es['smime.firmaPorQue'].slice(0, 40));
+		expect(document.body.textContent).not.toContain(es['smime.firmaValidaPorQue'].slice(0, 40));
+	});
+
+	test('el clic en la firma de confianza explica por qué se confía', async () => {
+		const vista = await verMensaje(
+			abierto({ smime: smime({ valid: true, signer: 'ana@ejemplo.org' }) })
+		);
+		const chip = vista.findAll('button').find((b) => b.text().includes('Firma verificada'));
+		expect(chip).toBeDefined();
+
+		await chip?.trigger('click');
+		await asentar();
+
+		expect(document.body.textContent).toContain(es['smime.firmaValidaTitulo']);
+		expect(document.body.textContent).toContain(es['smime.firmaValidaPorQue'].slice(0, 40));
+		expect(document.body.textContent).not.toContain(es['smime.firmaPorQue'].slice(0, 40));
 	});
 });
 

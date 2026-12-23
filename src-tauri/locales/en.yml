@@ -183,6 +183,19 @@ enlaces:
   sinTexto: "(link with no text)"
 
 smime:
+  # The positive badge (vasak-mail#109): when the message arrived, the signature
+  # closed and its certificate chained to a trust anchor configured for the
+  # account, as validated by vasak-accounts' X.509 engine. The verdict is from
+  # that moment, not live (vasak-accounts does not yet recompute it when anchors
+  # change), so the text does not promise it in the present. `{0}` is the address
+  # of the certificate that signed.
+  firmadoValido: "Verified signature — {0}"
+  firmaValidaTitulo: Trusted signature
+  firmaValidaPorQue: >-
+    The signature is intact, matches the sender, and when the message arrived its
+    certificate chained to an authority you set as trusted. That is the verdict
+    from that moment, not a live check, and it does not guarantee the content is
+    safe: keep an eye on what it asks for and where its links go.
   # `{0}` is the address of the certificate that signed. Never "valid": what was
   # checked is the signature, not that an authority vouches for the certificate.
   firmadoNoVerificado: "Signed, not verified — {0}"
