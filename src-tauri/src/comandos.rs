@@ -4,6 +4,7 @@
 
 use tauri::Manager;
 
+use crate::anclas::AnchorView;
 use crate::correo::{
     self, Abierto, AdjuntoParaMandar, Borrador, Casilla, ClaveDestinatario, Cuenta, EstadoPgp,
     EstadoSmime, Pospuesto, Regla, Resumen, Saliente, Seguimiento,
@@ -333,6 +334,64 @@ pub async fn resolver_clave_destinatario(
 #[tauri::command]
 pub async fn quitar_identidad_pgp(account_id: String) -> Result<(), String> {
     correo::quitar_identidad_pgp(&account_id).await
+}
+
+/// Las anclas de confianza S/MIME de una cuenta: la lista curada con el estado de
+/// confianza de cada una, y después las que importó la persona. Sólo lectura.
+#[tauri::command]
+pub async fn listar_anclas_smime(account_id: String) -> Result<Vec<AnchorView>, String> {
+    correo::listar_anclas_smime(&account_id).await
+}
+
+/// Confía una ancla de la lista curada en una cuenta, por su huella. Cambia qué
+/// firmas se creen válidas, así que el almacén pide el permiso del correo.
+#[tauri::command]
+pub async fn confiar_ancla_smime(account_id: String, fingerprint: String) -> Result<(), String> {
+    correo::confiar_ancla_smime(&account_id, &fingerprint).await
+}
+
+/// Desconfía una ancla de una cuenta por su huella (sea del catálogo o propia).
+/// Mismo permiso que confiar.
+#[tauri::command]
+pub async fn desconfiar_ancla_smime(account_id: String, fingerprint: String) -> Result<(), String> {
+    correo::desconfiar_ancla_smime(&account_id, &fingerprint).await
+}
+
+/// Importa una ancla de confianza S/MIME propia (la CA de una organización) desde
+/// un archivo que eligió la persona. El certificado es público: se lee acá y
+/// viaja como bytes; lo valida el almacén. Se comprueba que sea un archivo y la
+/// lectura va acotada al tope, para que un fifo o un archivo enorme mal elegido
+/// no trabe la ventana.
+#[tauri::command]
+pub async fn importar_ancla_smime(account_id: String, ruta: String) -> Result<(), String> {
+    // Un certificado son KB; una cadena PEM holgada, a lo sumo decenas. 1 MiB
+    // sobra y corta un archivo mal elegido antes de leerlo.
+    const MAXIMO: u64 = 1024 * 1024;
+    let contenido = tokio::task::spawn_blocking(move || {
+        use std::io::Read as _;
+        let datos =
+            std::fs::metadata(&ruta).map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
+        if !datos.is_file() {
+            return Err("Malformed".to_string());
+        }
+        // La lectura va acotada a `MAXIMO + 1`, no a `datos.len()`: si el archivo
+        // crece entre el `metadata` y la lectura (TOCTOU), igual no se carga más
+        // de un byte por encima del tope y se corta con `TooBig`.
+        let archivo = std::fs::File::open(&ruta)
+            .map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
+        let mut buffer = Vec::new();
+        archivo
+            .take(MAXIMO + 1)
+            .read_to_end(&mut buffer)
+            .map_err(|e| format!("no se pudo leer el certificado: {e}"))?;
+        if buffer.len() as u64 > MAXIMO {
+            return Err("TooBig".to_string());
+        }
+        Ok(buffer)
+    })
+    .await
+    .map_err(|_| "Failed".to_string())??;
+    correo::importar_ancla_smime(&account_id, &contenido).await
 }
 
 /// Vuelve a pedir el permiso para leer el correo del almacén.

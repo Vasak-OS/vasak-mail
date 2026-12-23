@@ -13,6 +13,7 @@ import {
 import { computed, onMounted, ref } from 'vue';
 import PgpIdentityCard from '@/components/mail/PgpIdentityCard.vue';
 import SmimeIdentityCard from '@/components/mail/SmimeIdentityCard.vue';
+import SmimeTrustAnchorsCard from '@/components/mail/SmimeTrustAnchorsCard.vue';
 import type { Cuenta } from '@/composables/use-correo';
 import { guardarPreferencia, usePreferencias } from '@/composables/use-preferencias';
 import { MAX_SEGUNDOS_PARA_DESHACER } from '@/tools/deshacer';
@@ -177,6 +178,13 @@ async function chooseDetail(valor: string) {
         <p class="mb-2 text-body-xs text-tx-muted">{{ t('smime.seccionPorQue') }}</p>
         <div class="flex flex-col gap-2">
           <SmimeIdentityCard v-for="c in cuentas" :key="c.account_id" :cuenta="c" />
+        </div>
+      </section>
+      <section v-if="cuentas.length" class="mt-4 flex flex-col gap-1 border-ui-line-weak border-t pt-3">
+        <h3 class="mb-1 font-semibold text-label-m">{{ t('anclas.seccion') }}</h3>
+        <p class="mb-2 text-body-xs text-tx-muted">{{ t('anclas.seccionPorQue') }}</p>
+        <div class="flex flex-col gap-2">
+          <SmimeTrustAnchorsCard v-for="c in cuentas" :key="c.account_id" :cuenta="c" />
         </div>
       </section>
       <section v-if="cuentas.length" class="mt-4 flex flex-col gap-1 border-ui-line-weak border-t pt-3">

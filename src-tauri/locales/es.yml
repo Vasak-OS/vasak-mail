@@ -239,6 +239,29 @@ smime:
   errorMalformed: No se pudo leer el .p12 (¿no es un PFX o le falta la clave?).
   errorKeyringLocked: El llavero está bloqueado; desbloquealo y probá de nuevo.
   errorFailed: No se pudo completar la operación con el certificado.
+# Las anclas de confianza S/MIME de cada cuenta, en Preferencias: la lista curada
+# que trae la aplicación y la raíz propia que importe la persona.
+anclas:
+  seccion: Anclas de confianza S/MIME
+  seccionPorQue: >-
+    En qué autoridades de certificación confía esta cuenta para las firmas
+    S/MIME. El servicio de validación decide la validez de cada firma contra las
+    que confiás acá; mientras no confiás ninguna, no da ninguna firma por válida.
+  confiar: Confiar
+  desconfiar: Desconfiar
+  # `propia` marca una raíz que importó la persona, no de la lista curada.
+  propia: propia
+  # `{0}` es la fecha de vencimiento del certificado de la ancla.
+  vence: "vence el {0}"
+  vencida: "vencida el {0}"
+  vacia: >-
+    Todavía no hay anclas curadas. Importá la raíz de tu organización para que el
+    servicio confíe en sus firmas.
+  importar: Importar una raíz
+  elegirTitulo: Elegir el certificado raíz
+  filtro: Certificado (.pem, .crt, .cer, .der)
+  sinPermiso: No diste permiso para cambiar las anclas de confianza de esta cuenta.
+  reintentar: Reintentar
 pgp:
   cifrado: Cifrado
   cifradoPorQue: El mensaje llegó cifrado con OpenPGP y se abrió con tu clave.

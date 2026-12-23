@@ -222,6 +222,27 @@ smime:
   errorMalformed: The .p12 could not be read (is it not a PFX, or is the key missing?).
   errorKeyringLocked: The keyring is locked; unlock it and try again.
   errorFailed: The operation with the certificate could not be completed.
+# Each account's S/MIME trust anchors, in Preferences: the curated list the app
+# ships, plus the organisation's own root the person imports.
+anclas:
+  seccion: S/MIME trust anchors
+  seccionPorQue: >-
+    Which certificate authorities this account trusts for S/MIME signatures. The
+    validation service decides each signature's validity against the ones you
+    trust here; until you trust one, it takes no signature as valid.
+  confiar: Trust
+  desconfiar: Distrust
+  propia: own
+  vence: "expires {0}"
+  vencida: "expired {0}"
+  vacia: >-
+    No curated anchors yet. Import your organisation's root so the service trusts
+    its signatures.
+  importar: Import a root
+  elegirTitulo: Choose the root certificate
+  filtro: Certificate (.pem, .crt, .cer, .der)
+  sinPermiso: You did not grant permission to change this account's trust anchors.
+  reintentar: Retry
 pgp:
   cifrado: Encrypted
   cifradoPorQue: The message arrived encrypted with OpenPGP and was opened with your key.
