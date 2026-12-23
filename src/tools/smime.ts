@@ -124,8 +124,8 @@ export function describeSmime(
 	// `valid === true` Y firmante: `=== true` para que nada que no sea el booleano
 	// del servicio lo encienda, y firmante como segunda llave (el motor sólo da
 	// `valid` sobre una firma que liga al remitente). Sin firma, `null`: callar.
-	const signature: SignatureVerdict | null =
-		signer == null ? null : smime.valid === true ? 'trusted' : 'untrusted';
+	let signature: SignatureVerdict | null = null;
+	if (signer != null) signature = smime.valid === true ? 'trusted' : 'untrusted';
 	// Un valor que no conocemos cuenta como «no se pudo abrir»: afirmar que se
 	// abrió algo de lo que no sabemos qué es sería lo contrario de lo conservador.
 	const encryption: EncryptionView | null =
