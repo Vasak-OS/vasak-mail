@@ -244,9 +244,9 @@ smime:
 anclas:
   seccion: Anclas de confianza S/MIME
   seccionPorQue: >-
-    Las autoridades contra las que se comprueba una firma S/MIME. Una firma vale
-    como «válida» sólo si su certificado encadena a una de estas. Hasta que
-    confiás una, ninguna firma se da por válida.
+    En qué autoridades de certificación confía esta cuenta para las firmas
+    S/MIME. El servicio de validación decide la validez de cada firma contra las
+    que confiás acá; mientras no confiás ninguna, no da ninguna firma por válida.
   confiar: Confiar
   desconfiar: Desconfiar
   # `propia` marca una raíz que importó la persona, no de la lista curada.
@@ -255,12 +255,13 @@ anclas:
   vence: "vence el {0}"
   vencida: "vencida el {0}"
   vacia: >-
-    Todavía no hay anclas curadas. Importá la raíz de tu organización para dar por
-    válidas sus firmas.
+    Todavía no hay anclas curadas. Importá la raíz de tu organización para que el
+    servicio confíe en sus firmas.
   importar: Importar una raíz
   elegirTitulo: Elegir el certificado raíz
   filtro: Certificado (.pem, .crt, .cer, .der)
   sinPermiso: No diste permiso para cambiar las anclas de confianza de esta cuenta.
+  reintentar: Reintentar
 pgp:
   cifrado: Cifrado
   cifradoPorQue: El mensaje llegó cifrado con OpenPGP y se abrió con tu clave.

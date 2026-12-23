@@ -227,21 +227,22 @@ smime:
 anclas:
   seccion: S/MIME trust anchors
   seccionPorQue: >-
-    The authorities an S/MIME signature is checked against. A signature counts as
-    "valid" only if its certificate chains to one of these. Until you trust one,
-    no signature is taken as valid.
+    Which certificate authorities this account trusts for S/MIME signatures. The
+    validation service decides each signature's validity against the ones you
+    trust here; until you trust one, it takes no signature as valid.
   confiar: Trust
   desconfiar: Distrust
   propia: own
   vence: "expires {0}"
   vencida: "expired {0}"
   vacia: >-
-    No curated anchors yet. Import your organisation's root to accept its
-    signatures as valid.
+    No curated anchors yet. Import your organisation's root so the service trusts
+    its signatures.
   importar: Import a root
   elegirTitulo: Choose the root certificate
   filtro: Certificate (.pem, .crt, .cer, .der)
   sinPermiso: You did not grant permission to change this account's trust anchors.
+  reintentar: Retry
 pgp:
   cifrado: Encrypted
   cifradoPorQue: The message arrived encrypted with OpenPGP and was opened with your key.

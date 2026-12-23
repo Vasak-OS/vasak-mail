@@ -20,12 +20,14 @@ const {
 	anchors,
 	busy,
 	error,
+	loaded,
 	permissionDenied,
 	noticeKey,
 	trust,
 	distrust,
 	importFile,
 	reaskPermission,
+	retry,
 } = useAnclas(() => props.cuenta.account_id);
 const pickError = ref('');
 
@@ -102,7 +104,8 @@ async function pickFile() {
       </li>
     </ul>
 
-    <p v-else class="text-body-xs text-tx-muted">{{ t('anclas.vacia') }}</p>
+    <!-- «Vacía» sólo tras una lectura exitosa: nunca sobre una que falló. -->
+    <p v-else-if="loaded" class="text-body-xs text-tx-muted">{{ t('anclas.vacia') }}</p>
 
     <!-- Importar la raíz de la propia organización, para firmas internas. -->
     <ActionButton
@@ -133,8 +136,18 @@ async function pickFile() {
       <span class="break-words">{{ noticeText }}</span>
     </AlertMessage>
 
+    <!-- Un error de lectura: se ofrece releer (nunca repite una mutación). -->
     <AlertMessage v-if="error" tone="error" icon="dialog-error">
-      <span class="break-words">{{ error }}</span>
+      <div class="flex flex-col gap-2">
+        <span class="break-words">{{ error }}</span>
+        <ActionButton
+          :label="t('anclas.reintentar')"
+          variant="secondary"
+          size="sm"
+          :disabled="busy"
+          class="self-start"
+          @click="retry" />
+      </div>
     </AlertMessage>
     <AlertMessage v-if="pickError" tone="error" icon="dialog-error">
       <span class="break-words">{{ pickError }}</span>

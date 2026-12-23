@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import I18n, { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import SmimeTrustAnchorsCard from '@/components/mail/SmimeTrustAnchorsCard.vue';
 import type { Cuenta } from '@/composables/use-correo';
-import { CATALOGO, contestar, fallar, invocaciones, olvidarTodo } from './dobles';
+import { CATALOGO, contestar, fallar, invocaciones, olvidarFallo, olvidarTodo } from './dobles';
 
 // Compilar los `.vue` la primera vez pasa los cinco segundos de fábrica.
 setDefaultTimeout(60_000);
@@ -211,6 +211,54 @@ describe('las anclas S/MIME: qué muestra la tarjeta', () => {
 
 		expect(vista.text()).toContain('el almacén no está');
 		expect(vista.findAll('li')).toHaveLength(0);
+	});
+});
+
+describe('las anclas S/MIME: error de lectura', () => {
+	test('con la lectura rota no dice «sin anclas»: muestra el error y ofrece reintentar', async () => {
+		fallar(LIST, 'el almacén no está');
+		const vista = tarjeta();
+		await asentar();
+
+		expect(vista.text()).toContain('el almacén no está');
+		expect(vista.text()).not.toContain(es['anclas.vacia']);
+		expect(hayBoton(vista, es['anclas.reintentar'])).toBe(true);
+	});
+
+	test('«Reintentar» vuelve a leer la lista y nunca repite una mutación', async () => {
+		fallar(LIST, 'el almacén no está');
+		const vista = tarjeta();
+		await asentar();
+		const antes = llamadas(LIST).length;
+
+		olvidarFallo(LIST);
+		contestar(LIST, [CONFIADA]);
+		await boton(vista, es['anclas.reintentar']).trigger('click');
+		await asentar();
+
+		expect(llamadas(LIST).length).toBe(antes + 1);
+		expect(llamadas(TRUST)).toHaveLength(0);
+		expect(llamadas(DISTRUST)).toHaveLength(0);
+		expect(llamadas(IMPORT)).toHaveLength(0);
+		expect(fila(vista, 'Raíz Uno')).toBeDefined();
+		expect(vista.text()).not.toContain('el almacén no está');
+		expect(hayBoton(vista, es['anclas.reintentar'])).toBe(false);
+	});
+
+	test('una relectura que falla deja visible la lista que ya había', async () => {
+		contestar(LIST, [CONFIADA]);
+		const vista = tarjeta();
+		await asentar();
+
+		// Desconfiar anda, pero la relectura posterior falla.
+		fallar(LIST, 'el almacén no está');
+		await filaBoton(vista, 'Raíz Uno', es['anclas.desconfiar']).trigger('click');
+		await asentar();
+
+		expect(llamadas(DISTRUST)).toHaveLength(1);
+		expect(vista.text()).toContain('el almacén no está');
+		expect(fila(vista, 'Raíz Uno')).toBeDefined();
+		expect(vista.text()).not.toContain(es['anclas.vacia']);
 	});
 });
 

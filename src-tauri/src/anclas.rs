@@ -506,8 +506,10 @@ AOu4d5nfJZBb7GFDMO2ZfDDn4Oj0oqXwrsx9GUHX7YMl
     fn el_catalogo_cacheado_coincide_con_el_embebido() {
         let esperado = parse_catalog(CATALOG_JSON).unwrap().anchors;
         assert_eq!(catalog(), esperado.as_slice());
-        // Hoy el embebido viene vacío (poblarlo es un paso de empaquetado).
-        assert!(catalog().is_empty());
+        // Cacheado de verdad: las llamadas devuelven la misma porción, no una
+        // copia nueva. No se exige que esté vacío: poblarlo es un paso de
+        // empaquetado y no debe romper esta prueba.
+        assert!(std::ptr::eq(catalog(), catalog()));
     }
 
     // --- reconcile ---

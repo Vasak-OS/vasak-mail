@@ -35,23 +35,37 @@ export function useAnclas(accountId: () => string) {
 	const anchors = ref<AnchorView[]>([]);
 	const busy = ref(false);
 	const error = ref('');
+	/** `true` recién cuando una lectura terminó bien: separa «vacía» de «no se
+	 * pudo leer», para que la tarjeta no muestre el estado vacío sobre un error. */
+	const loaded = ref(false);
 	/** La cuenta negó el almacén al confiar/desconfiar: se ofrece re-pedir. */
 	const permissionDenied = ref(false);
 	/** La clave de texto del aviso tras volver a pedir, si no se reabrió. */
 	const noticeKey = ref('');
 
+	/** Secuencia de lecturas: una respuesta vieja no pisa a una más nueva. */
+	let refreshSeq = 0;
+
 	async function refresh() {
+		const seq = ++refreshSeq;
+		const cuenta = accountId();
 		error.value = '';
 		try {
 			const lista = await invoke<AnchorView[]>('listar_anclas_smime', {
-				accountId: accountId(),
+				accountId: cuenta,
 			});
+			// Una lectura disparada antes de un import o de un cambio de cuenta puede
+			// resolver última: si ya hay una más nueva en curso, se descarta esta.
+			if (seq !== refreshSeq) return;
 			// Siempre una lista: una respuesta que no es un arreglo (el almacén sin
 			// anclas, o algo raro) no debe dejar `anchors` sin `.length`.
 			anchors.value = Array.isArray(lista) ? lista : [];
+			loaded.value = true;
 		} catch (e) {
-			// Listar no abre diálogo; un error acá es que el almacén no está.
-			anchors.value = [];
+			if (seq !== refreshSeq) return;
+			// Listar no abre diálogo; un error acá es que el almacén no está. No se
+			// vacía la lista: se conserva lo último leído y queda `error` para que la
+			// tarjeta ofrezca reintentar la lectura sin repetir ninguna mutación.
 			error.value = String(e);
 		}
 	}
@@ -85,7 +99,16 @@ export function useAnclas(accountId: () => string) {
 	 */
 	async function reaskPermission() {
 		noticeKey.value = '';
-		const outcome = await invoke<ReaskOutcome>('request_mail_access_again');
+		let outcome: ReaskOutcome;
+		try {
+			outcome = await invoke<ReaskOutcome>('request_mail_access_again');
+		} catch {
+			// El comando contesta un desenlace aun si el bus falló; que el propio
+			// `invoke` rechace es un fallo de IPC. Se avisa y se conserva el estado
+			// «sin permiso» para que se pueda reintentar.
+			noticeKey.value = 'permiso.error';
+			return;
+		}
 		if (reaskReopened(outcome)) {
 			permissionDenied.value = false;
 		} else {
@@ -95,6 +118,9 @@ export function useAnclas(accountId: () => string) {
 
 	onMounted(refresh);
 	watch(accountId, () => {
+		// Otra cuenta: su lista es desconocida hasta releerla, no vacía.
+		loaded.value = false;
+		anchors.value = [];
 		error.value = '';
 		permissionDenied.value = false;
 		noticeKey.value = '';
@@ -105,11 +131,13 @@ export function useAnclas(accountId: () => string) {
 		anchors,
 		busy,
 		error,
+		loaded,
 		permissionDenied,
 		noticeKey,
 		trust,
 		distrust,
 		importFile,
 		reaskPermission,
+		retry: refresh,
 	};
 }

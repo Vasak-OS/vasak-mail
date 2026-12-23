@@ -3509,8 +3509,8 @@ mod tests {
     /// Cuelga de la prueba que levanta el bus por lo mismo que
     /// [`importar_por_el_bus`]: el cliente global es un `OnceLock`.
     ///
-    /// No se cubre el camino feliz de `confiar_ancla_smime`: el catálogo embebido
-    /// está vacío, así que no hay huella que encontrar. Se cubre el error.
+    /// No se cubre el camino feliz de `confiar_ancla_smime`: depende de qué lleve
+    /// el catálogo embebido (hoy, nada). Se cubre el error.
     async fn anclas_por_el_bus(mode: &Arc<std::sync::Mutex<&'static str>>, tienda: &FakeStore) {
         use base64::Engine as _;
 
@@ -3525,14 +3525,21 @@ mod tests {
 
         *mode.lock().unwrap() = "hit";
 
-        // Listar: el catálogo embebido está vacío, así que la única ancla es la
-        // propia que devuelve el almacén.
+        // Listar: las expectativas salen del catálogo mismo, no de que esté vacío.
+        // Hay una ancla por cada entrada curada más la propia que devuelve el
+        // almacén (que no es del catálogo).
+        let catalogo = anclas::catalog();
         let vista = listar_anclas_smime("ana").await.unwrap();
-        assert_eq!(vista.len(), 1);
-        assert_eq!(vista[0].fingerprint, HUELLA_PROPIA);
-        assert!(!vista[0].from_catalog);
-        assert!(vista[0].trusted);
-        assert_eq!(vista[0].display_name, "CN=CA Interna");
+        assert_eq!(vista.len(), catalogo.len() + 1);
+        assert_eq!(
+            vista.iter().filter(|a| a.from_catalog).count(),
+            catalogo.len()
+        );
+        let propias: Vec<_> = vista.iter().filter(|a| !a.from_catalog).collect();
+        assert_eq!(propias.len(), 1);
+        assert_eq!(propias[0].fingerprint, HUELLA_PROPIA);
+        assert!(propias[0].trusted);
+        assert_eq!(propias[0].display_name, "CN=CA Interna");
 
         // Importar un PEM: el almacén recibe el DER, no el texto.
         importar_ancla_smime("ana", PEM.as_bytes()).await.unwrap();
@@ -3550,7 +3557,10 @@ mod tests {
             vec!["feedbeef".to_string()]
         );
 
-        // Confiar una huella que no está en la lista curada (vacía) es error.
+        // Confiar una huella que no está en la lista curada es error.
+        assert!(!anclas::catalog()
+            .iter()
+            .any(|a| a.fingerprint == "feedbeef"));
         let error = confiar_ancla_smime("ana", "feedbeef").await.unwrap_err();
         assert!(error.contains("no está en la lista curada"), "{error}");
         assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 2);
@@ -3575,6 +3585,14 @@ mod tests {
                 .await,
             Err("TooBig".to_string())
         );
+        // Justo en el tope (1 MiB) no es demasiado grande: pasa la lectura acotada
+        // y llega al almacén (que valida el contenido), nunca `TooBig`.
+        let justo = carpeta.join("justo.der");
+        std::fs::write(&justo, vec![b'a'; 1024 * 1024]).unwrap();
+        crate::comandos::importar_ancla_smime("ana".into(), justo.to_string_lossy().into())
+            .await
+            .unwrap();
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 4);
         // Un directorio no es un archivo.
         assert_eq!(
             crate::comandos::importar_ancla_smime("ana".into(), carpeta.to_string_lossy().into())
@@ -3590,7 +3608,7 @@ mod tests {
         .await
         .unwrap_err();
         assert!(error.contains("no se pudo leer el certificado"), "{error}");
-        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 3);
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 4);
         std::fs::remove_dir_all(&carpeta).unwrap();
 
         // El «no» recordado llega como la marca, no como el texto de D-Bus.
@@ -3603,7 +3621,7 @@ mod tests {
             desconfiar_ancla_smime("ana", "feedbeef").await,
             Err(STORE_PERMISSION_DENIED.to_string())
         );
-        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 3);
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 4);
         assert_eq!(tienda.anclas_quitadas.lock().unwrap().len(), 1);
     }
 
