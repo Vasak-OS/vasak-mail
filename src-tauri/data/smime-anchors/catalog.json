@@ -1,0 +1,6 @@
+{
+  "version": "2026-12-22",
+  "source": "CCADB — CA Certificates with the S/MIME (Email) trust bit, Mozilla Root Program",
+  "note": "Lista curada de anclas de confianza S/MIME. Vacía por omisión: poblarla es un paso de empaquetado (ver README.md). El motor de validación y el almacén por cuenta viven en vasak-accounts; esta lista sólo ofrece candidatas para que la persona confíe o desconfíe.",
+  "anchors": []
+}

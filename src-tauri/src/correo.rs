@@ -26,6 +26,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tauri_plugin_vsk_store::{Error as StoreError, StoreClient, Verified};
 
+use crate::anclas::{self, AccountAnchor, AnchorView};
+
 const SERVICIO: &str = "ar.net.vasak.os.AccountsSync";
 const RUTA: &str = "/ar/net/vasak/os/AccountsSync";
 const INTERFAZ: &str = "ar.net.vasak.os.AccountsSync";
@@ -1512,6 +1514,104 @@ pub async fn quitar_identidad_pgp(account_id: &str) -> Result<(), String> {
         .map_err(|e| smime_error_code(&e).to_string())
 }
 
+// ── Anclas de confianza S/MIME ───────────────────────────────────────────────
+//
+// El motor que valida la cadena X.509 y el almacén por cuenta —contra el que se
+// valida— viven en `vasak-accounts` (tabla V22, D-Bus de la interfaz
+// `AccountsStore`). Esta ventana sólo ofrece la **lista curada** que trae
+// embebida (`anclas`), muestra el estado de cada ancla en la cuenta, y traduce
+// «confiar»/«desconfiar» a `AddSmimeTrustAnchor`/`RemoveSmimeTrustAnchor`. El
+// certificado viaja opaco: lo valida el almacén, no se parsea X.509 acá.
+//
+// `List` es estado público (no abre diálogo); `Add`/`Remove` cambian qué firmas
+// se creen válidas, así que el almacén pide el permiso `store.email` —el mismo de
+// leer el correo—, y un «no» recordado llega como [`STORE_PERMISSION_DENIED`],
+// con el mismo flujo de volver a pedir permiso que el resto del almacén.
+
+/// Las anclas de confianza S/MIME de una cuenta, reconciliadas con la lista
+/// curada: cada ancla del catálogo con su estado de confianza, y después las que
+/// importó la persona. Es sólo lectura de estado público: no abre diálogo.
+pub async fn listar_anclas_smime(account_id: &str) -> Result<Vec<AnchorView>, String> {
+    let anclas_cuenta: Vec<(String, String, String)> = store()?
+        .call(RUTA_ALMACEN_METODO_LIST, &(account_id,))
+        .await
+        .map_err(|e| describe("ListSmimeTrustAnchors", &e))?;
+    let cuenta: Vec<AccountAnchor> = anclas_cuenta
+        .into_iter()
+        .map(|(fingerprint, subject, not_after)| AccountAnchor {
+            fingerprint,
+            subject,
+            not_after,
+        })
+        .collect();
+    Ok(anclas::reconcile(anclas::catalog(), &cuenta))
+}
+
+/// Confía una ancla de la **lista curada** en una cuenta: busca su DER por huella
+/// en el catálogo y lo manda a `AddSmimeTrustAnchor`. Si la huella no está en el
+/// catálogo es un pedido inválido de la ventana (para importar una propia está
+/// [`importar_ancla_smime`]). Agregar la misma ancla dos veces no molesta: el
+/// almacén devuelve `false` y acá da igual.
+pub async fn confiar_ancla_smime(account_id: &str, fingerprint: &str) -> Result<(), String> {
+    let ancla = anclas::catalog()
+        .iter()
+        .find(|a| a.fingerprint == fingerprint)
+        .ok_or_else(|| "la huella no está en la lista curada".to_string())?;
+    agregar_ancla(account_id, ancla.der.clone()).await
+}
+
+/// Importa una ancla de confianza S/MIME **propia** (la CA de una organización)
+/// desde el DER o PEM que leyó el comando, y la manda a `AddSmimeTrustAnchor`. El
+/// certificado es público —no es un secreto, a diferencia del `.p12` de la
+/// identidad—: viaja como bytes, sin memfd. Lo valida el almacén.
+pub async fn importar_ancla_smime(account_id: &str, contenido: &[u8]) -> Result<(), String> {
+    let der = anclas::any_to_der(contenido)?;
+    agregar_ancla(account_id, der).await
+}
+
+/// Manda un DER a `AddSmimeTrustAnchor`. El `bool` que devuelve —`true` si
+/// insertó, `false` si ya estaba— no cambia lo que ve la ventana: en los dos
+/// casos la ancla queda confiada.
+async fn agregar_ancla(account_id: &str, der: Vec<u8>) -> Result<(), String> {
+    store()?
+        .call::<_, bool>(RUTA_ALMACEN_METODO_ADD, &(account_id, der))
+        .await
+        .map(|_| ())
+        .map_err(|e| describe_o_denegado("AddSmimeTrustAnchor", &e))
+}
+
+/// Desconfía una ancla de una cuenta por su huella (`RemoveSmimeTrustAnchor`).
+/// Sirve tanto para una del catálogo como para una propia. El `bool` —`true` si
+/// borró, `false` si no había ninguna con esa huella— no cambia lo que ve la
+/// ventana: en los dos casos la ancla deja de estar confiada.
+pub async fn desconfiar_ancla_smime(account_id: &str, fingerprint: &str) -> Result<(), String> {
+    store()?
+        .call::<_, bool>(RUTA_ALMACEN_METODO_REMOVE, &(account_id, fingerprint))
+        .await
+        .map(|_| ())
+        .map_err(|e| describe_o_denegado("RemoveSmimeTrustAnchor", &e))
+}
+
+/// Como [`describe`], pero cuando el error es un «no» recordado del almacén
+/// (`AccessDenied`) devuelve la marca [`STORE_PERMISSION_DENIED`] en vez del texto
+/// crudo: confiar o desconfiar una ancla pide el permiso `store.email`, y la
+/// ventana pinta ese caso con su botón de volver a pedir, igual que al leer el
+/// correo. Cualquier otro error va descrito tal cual.
+fn describe_o_denegado(metodo: &str, error: &StoreError) -> String {
+    let mensaje = describe(metodo, error);
+    if denied_by_store(&mensaje) {
+        STORE_PERMISSION_DENIED.to_string()
+    } else {
+        mensaje
+    }
+}
+
+/// Los nombres de los métodos del almacén para las anclas, en la interfaz
+/// `AccountsStore` (la misma de `GetTrustedAuthservId`). Se nombran una vez acá.
+const RUTA_ALMACEN_METODO_LIST: &str = "ListSmimeTrustAnchors";
+const RUTA_ALMACEN_METODO_ADD: &str = "AddSmimeTrustAnchor";
+const RUTA_ALMACEN_METODO_REMOVE: &str = "RemoveSmimeTrustAnchor";
+
 /// El evento que ve la ventana cuando llega correo.
 pub const EVENTO: &str = "correo-cambio";
 
@@ -2962,6 +3062,10 @@ mod tests {
     #[derive(Clone)]
     struct FakeStore {
         mode: Arc<std::sync::Mutex<&'static str>>,
+        /// Los DER que le llegaron a `AddSmimeTrustAnchor`.
+        anclas_agregadas: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+        /// Las huellas que le llegaron a `RemoveSmimeTrustAnchor`.
+        anclas_quitadas: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     #[zbus::interface(name = "ar.net.vasak.os.AccountsStore")]
@@ -2978,6 +3082,41 @@ mod tests {
                 // No tiene ninguna casilla: la ventana va al servidor.
                 _ => Ok("[]".to_string()),
             }
+        }
+
+        async fn list_smime_trust_anchors(
+            &self,
+            _account_id: String,
+        ) -> zbus::fdo::Result<Vec<(String, String, String)>> {
+            Ok(vec![(
+                HUELLA_PROPIA.to_string(),
+                "CN=CA Interna".to_string(),
+                "2030-01-01T00:00:00Z".to_string(),
+            )])
+        }
+
+        async fn add_smime_trust_anchor(
+            &self,
+            _account_id: String,
+            certificate: Vec<u8>,
+        ) -> zbus::fdo::Result<bool> {
+            if *self.mode.lock().unwrap() == "denied" {
+                return Err(zbus::fdo::Error::AccessDenied("sin permiso".into()));
+            }
+            self.anclas_agregadas.lock().unwrap().push(certificate);
+            Ok(true)
+        }
+
+        async fn remove_smime_trust_anchor(
+            &self,
+            _account_id: String,
+            fingerprint: String,
+        ) -> zbus::fdo::Result<bool> {
+            if *self.mode.lock().unwrap() == "denied" {
+                return Err(zbus::fdo::Error::AccessDenied("sin permiso".into()));
+            }
+            self.anclas_quitadas.lock().unwrap().push(fingerprint);
+            Ok(true)
         }
 
         async fn list_messages(
@@ -3224,12 +3363,14 @@ mod tests {
         // El dueño sirve el almacén y la interfaz en vivo en sus dos objetos, y
         // toma el nombre del sincronizador.
         let sync = FakeSync::default();
+        let tienda = FakeStore {
+            mode: mode.clone(),
+            anclas_agregadas: Arc::default(),
+            anclas_quitadas: Arc::default(),
+        };
         let _dueno = zbus::connection::Builder::address(bus.address.as_str())
             .unwrap()
-            .serve_at(
-                tauri_plugin_vsk_store::client::PATH,
-                FakeStore { mode: mode.clone() },
-            )
+            .serve_at(tauri_plugin_vsk_store::client::PATH, tienda.clone())
             .unwrap()
             .serve_at(RUTA, sync.clone())
             .unwrap()
@@ -3353,6 +3494,117 @@ mod tests {
         importar_por_el_bus(&sync).await;
         pgp_por_el_bus(&sync).await;
         clave_de_destinatario_por_el_bus().await;
+
+        // Y las anclas de confianza S/MIME, contra el mismo almacén.
+        anclas_por_el_bus(&mode, &tienda).await;
+    }
+
+    /// Una huella de ancla propia, la que devuelve `ListSmimeTrustAnchors`.
+    const HUELLA_PROPIA: &str = "abababababababababababababababababababababababababababababababab";
+
+    /// **De punta a punta por el bus**: listar, importar, desconfiar y confiar
+    /// anclas S/MIME contra `AccountsStore`, incluido el «no» del permiso, que
+    /// tiene que llegar como la marca y no como el texto de D-Bus.
+    ///
+    /// Cuelga de la prueba que levanta el bus por lo mismo que
+    /// [`importar_por_el_bus`]: el cliente global es un `OnceLock`.
+    ///
+    /// No se cubre el camino feliz de `confiar_ancla_smime`: el catálogo embebido
+    /// está vacío, así que no hay huella que encontrar. Se cubre el error.
+    async fn anclas_por_el_bus(mode: &Arc<std::sync::Mutex<&'static str>>, tienda: &FakeStore) {
+        use base64::Engine as _;
+
+        const PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBbDCCARKgAwIBAgIUOk8s+Izmjvlkmv3WGUuMzIrYjPIwCgYIKoZIzj0EAwIw\nHDEaMBgGA1UEAwwRUmFpeiBkZSBqdWd1ZXRlIGEwHhcNMjYxMjIzMDAwODMxWhcN\nMzYxMjIwMDAwODMxWjAcMRowGAYDVQQDDBFSYWl6IGRlIGp1Z3VldGUgYTBZMBMG\nByqGSM49AgEGCCqGSM49AwEHA0IABIDSW8QtcuRVMrZPyw+sof6yiuyDPe3GQC+S\nt1AYE9ieCmPOwjiNR5lOUe9ZCQeKezzw5VsDXYz4U6hiLyBl3YujMjAwMB0GA1Ud\nDgQWBBQkBcaHoQf1/IuUS5CjwpiBo53v7DAPBgNVHRMBAf8EBTADAQH/MAoGCCqG\nSM49BAMCA0gAMEUCIQDsBq1C2vXy/4gc4LMGDwbbCvyRxLiNicEUKXSIf2V0dgIg\nDmv3Hw3oQty3TUBvkp+PNV3+CmkSjMo7N2/NtF+9u3A=\n-----END CERTIFICATE-----\n";
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(
+                PEM.lines()
+                    .filter(|l| !l.starts_with("-----"))
+                    .collect::<String>(),
+            )
+            .unwrap();
+
+        *mode.lock().unwrap() = "hit";
+
+        // Listar: el catálogo embebido está vacío, así que la única ancla es la
+        // propia que devuelve el almacén.
+        let vista = listar_anclas_smime("ana").await.unwrap();
+        assert_eq!(vista.len(), 1);
+        assert_eq!(vista[0].fingerprint, HUELLA_PROPIA);
+        assert!(!vista[0].from_catalog);
+        assert!(vista[0].trusted);
+        assert_eq!(vista[0].display_name, "CN=CA Interna");
+
+        // Importar un PEM: el almacén recibe el DER, no el texto.
+        importar_ancla_smime("ana", PEM.as_bytes()).await.unwrap();
+        // Importar un DER crudo: viaja tal cual.
+        importar_ancla_smime("ana", &der).await.unwrap();
+        assert_eq!(
+            *tienda.anclas_agregadas.lock().unwrap(),
+            vec![der.clone(), der.clone()]
+        );
+
+        // Desconfiar manda la huella.
+        desconfiar_ancla_smime("ana", "feedbeef").await.unwrap();
+        assert_eq!(
+            *tienda.anclas_quitadas.lock().unwrap(),
+            vec!["feedbeef".to_string()]
+        );
+
+        // Confiar una huella que no está en la lista curada (vacía) es error.
+        let error = confiar_ancla_smime("ana", "feedbeef").await.unwrap_err();
+        assert!(error.contains("no está en la lista curada"), "{error}");
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 2);
+
+        // El comando de importar: lee el archivo y lo manda.
+        let carpeta =
+            std::env::temp_dir().join(format!("vasak-mail-anclas-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).unwrap();
+        let archivo = carpeta.join("raiz.pem");
+        std::fs::write(&archivo, PEM).unwrap();
+        crate::comandos::importar_ancla_smime("ana".into(), archivo.to_string_lossy().into())
+            .await
+            .unwrap();
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 3);
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap()[2], der);
+
+        // Más de 1 MiB: demasiado grande, y no llega al almacén.
+        let grande = carpeta.join("enorme.pem");
+        std::fs::write(&grande, vec![b'a'; 1024 * 1024 + 1]).unwrap();
+        assert_eq!(
+            crate::comandos::importar_ancla_smime("ana".into(), grande.to_string_lossy().into())
+                .await,
+            Err("TooBig".to_string())
+        );
+        // Un directorio no es un archivo.
+        assert_eq!(
+            crate::comandos::importar_ancla_smime("ana".into(), carpeta.to_string_lossy().into())
+                .await,
+            Err("Malformed".to_string())
+        );
+        // Una ruta que no existe.
+        let inexistente = carpeta.join("no-existe.pem");
+        let error = crate::comandos::importar_ancla_smime(
+            "ana".into(),
+            inexistente.to_string_lossy().into(),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("no se pudo leer el certificado"), "{error}");
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 3);
+        std::fs::remove_dir_all(&carpeta).unwrap();
+
+        // El «no» recordado llega como la marca, no como el texto de D-Bus.
+        *mode.lock().unwrap() = "denied";
+        assert_eq!(
+            importar_ancla_smime("ana", &der).await,
+            Err(STORE_PERMISSION_DENIED.to_string())
+        );
+        assert_eq!(
+            desconfiar_ancla_smime("ana", "feedbeef").await,
+            Err(STORE_PERMISSION_DENIED.to_string())
+        );
+        assert_eq!(tienda.anclas_agregadas.lock().unwrap().len(), 3);
+        assert_eq!(tienda.anclas_quitadas.lock().unwrap().len(), 1);
     }
 
     /// El JSON de una `Regla` usa los nombres del cable del servicio: acciones

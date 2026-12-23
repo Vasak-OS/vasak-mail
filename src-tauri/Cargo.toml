@@ -1,6 +1,6 @@
 [package]
 name = "vasak-mail"
-version = "0.34.0"
+version = "0.35.0"
 description = "El correo de VasakOS"
 authors = ["Vasak Group", "Joaquin (Pato) Decima"]
 edition = "2021"
@@ -53,8 +53,13 @@ tauri-plugin-shell = "2"
 # compartida al paquete. Es el mismo plugin que usa `vasak-text`, cuyo PKGBUILD
 # no declara nada extra por esto.
 tauri-plugin-dialog = "2"
-# Para codificar el contenido de un adjunto. Es Rust puro.
+# Para codificar el contenido de un adjunto, y para desenvolver el PEM de una
+# ancla de confianza S/MIME. Es Rust puro.
 base64 = "0.23"
+# Para derivar la huella SHA-256 del DER de una ancla, igual que la computa el
+# almacén de vasak-accounts, y así emparejar el estado de confianza. Rust puro,
+# sin soname nuevo: no toca las listas de dependencias de sistema.
+sha2 = "0.10"
 # Para pasar a ISO 8601 la fecha que guarda el almacén. Rust puro.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Una sola ventana de correo: abrir la aplicación estando ya abierta levanta la

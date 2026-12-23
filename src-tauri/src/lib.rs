@@ -3,6 +3,7 @@
 //! Lo que hay acá no es decoración: cada pieza resuelve algo que en las
 //! aplicaciones reales del escritorio se rompió al menos una vez.
 
+mod anclas;
 mod comandos;
 mod commands;
 mod correo;
@@ -100,6 +101,10 @@ pub fn run() {
             comandos::estado_identidad_pgp,
             comandos::resolver_clave_destinatario,
             comandos::quitar_identidad_pgp,
+            comandos::listar_anclas_smime,
+            comandos::confiar_ancla_smime,
+            comandos::desconfiar_ancla_smime,
+            comandos::importar_ancla_smime,
             commands::webkit::tune_webview,
         ])
         // El sincronizador avisa cuando llega correo; esto lo traduce a un
